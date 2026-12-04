@@ -36,7 +36,8 @@ const base = process.env.LAKE_TEST_URL || 'http://localhost:3012';
           id: 'pdf-test', name: 'Export test', history: [
             { role: 'user', content: 'Budget notes for the October meeting.', time: '09:00',
               attachments: [{ name: '2026-10-01-call.pdf', type: 'application/pdf', data: pdfData }] },
-            { role: 'assistant', content: 'PRIVATE SNAPSHOT', time: '09:01', snapshot: { scope: 'total' } }
+            { role: 'assistant', content: 'PRIVATE SNAPSHOT', time: '09:01', snapshot: { scope: 'total' } },
+            { role: 'assistant', content: 'Work in progress.', time: '09:02', replyIncomplete: true }
           ]
         }]));
       }
@@ -60,6 +61,8 @@ const base = process.env.LAKE_TEST_URL || 'http://localhost:3012';
     const popupPromise = page.waitForEvent('popup');
     await page.locator('#lakeInput').press('Control+Enter');
     const popup = await popupPromise;
+    assert.equal(await popup.locator('link[rel="icon"]').getAttribute('href'), '/icon.svg');
+    await popup.getByText('Partial reply', { exact: false }).waitFor();
     await popup.getByRole('button', { name: 'Share PDF', exact: true }).click();
     await popup.waitForFunction(() => window.sharedPdf);
     const shared = await popup.evaluate(() => window.sharedPdf);
@@ -76,13 +79,15 @@ const base = process.env.LAKE_TEST_URL || 'http://localhost:3012';
       return meetingPdfText('data:application/pdf;base64,' + encoded);
     }, bytes.toString('base64'));
     assert.match(extracted, /Budget notes for the October meeting/);
+    assert.match(extracted, /Partial reply/);
     await popup.getByRole('button', { name: 'Copy PDF', exact: true }).click();
     await popup.waitForFunction(() => window.copiedPdf);
     assert.deepEqual(await popup.evaluate(() => window.copiedPdf), {type:'application/pdf',signature:'%PDF-'});
     await popup.route('**/share', async route => {
       const { session } = route.request().postDataJSON();
-      assert.equal(session.history.length, 1);
+      assert.equal(session.history.length, 2);
       assert.match(session.history[0].content, /Budget notes/);
+      assert.equal(session.history[1].replyIncomplete, true);
       await route.fulfill({ json: { id: 'test-transcript' } });
     });
     popup.once('dialog', dialog => dialog.accept());
@@ -90,6 +95,81 @@ const base = process.env.LAKE_TEST_URL || 'http://localhost:3012';
     await popup.waitForFunction(() => typeof window.copied === 'string' &&
       window.copied.endsWith('/shared.html?id=test-transcript'));
     await popup.close();
+
+    const reader = await browser.newPage();
+    try {
+      reader.setDefaultTimeout(12000);
+      const imageData = await page.evaluate(() => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 36;
+        canvas.height = 72;
+        const context = canvas.getContext('2d');
+        context.fillStyle = 'red';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        return canvas.toDataURL();
+      });
+      const sharedContent = [
+        '### Styled heading',
+        '',
+        '> Shared quotation.',
+        '',
+        '1. First choice',
+        '2. Second choice',
+        '',
+        '```',
+        'const example = true;',
+        '```',
+        '',
+        ...Array.from({ length: 80 }, (_, index) => 'Paragraph ' + (index + 1) + ' checks pagination.'),
+        'Final page marker.'
+      ].join('\n');
+      await reader.route('**/share/protected-pdf-test', route => {
+        if (route.request().headers()['x-lake-passphrase'] !== 'test unlock') {
+          return route.fulfill({ status: 401, json: { unlockPrompt: 'Unlock test Tide' } });
+        }
+        return route.fulfill({ json: { session: { name: 'Shared PDF test', history: [
+          { role: 'assistant', content: sharedContent, replyIncomplete: true,
+            attachments: [{ name: 'fixture.png', data: imageData }, { name: 'unreadable.png', data: 'data:image/png;base64,dGVzdA==' }] }
+        ] } } });
+      });
+      await reader.goto(base + '/shared.html?id=protected-pdf-test');
+      const saveShared = reader.getByRole('button', { name: 'Save as PDF' });
+      await reader.getByRole('dialog').waitFor();
+      assert.equal(await saveShared.count(), 0);
+      assert.equal(await reader.locator('link[rel="icon"]').getAttribute('href'), '/icon.svg');
+      await reader.locator('#unlockPassphrase').fill('test unlock');
+      await reader.locator('#unlockForm button[type="submit"]').click();
+      await reader.getByRole('heading', { name: 'Styled heading' }).waitFor();
+      await reader.getByText('Partial reply', { exact: false }).waitFor();
+      assert.equal(await reader.getByRole('link', { name: /Ride the Wave/ }).getAttribute('href'), '/');
+      const [sharedDownload] = await Promise.all([reader.waitForEvent('download'), saveShared.click()]);
+      assert.match(sharedDownload.suggestedFilename(), /shared-pdf-test.*\.pdf$/);
+      const sharedBytes = await fs.readFile(await sharedDownload.path());
+      assert.equal(sharedBytes.subarray(0, 5).toString(), '%PDF-');
+      assert.match(sharedBytes.toString('latin1'), /\/Subtype \/Image/);
+      assert.ok(sharedBytes.toString('latin1').match(/\/Type \/Page\b/g)?.length >= 2);
+      if (process.env.LAKE_PDF_SAMPLE) await fs.writeFile(process.env.LAKE_PDF_SAMPLE, sharedBytes);
+      const sharedText = await reader.evaluate(async encoded => {
+        const { meetingPdfText } = await import('/meeting-pdf.mjs');
+        return meetingPdfText('data:application/pdf;base64,' + encoded);
+      }, sharedBytes.toString('base64'));
+      assert.match(sharedText, /Styled heading/);
+      assert.match(sharedText, /Shared quotation/);
+      assert.match(sharedText, /First choice/);
+      assert.match(sharedText, /const example = true/);
+      assert.match(sharedText, /Final page marker/);
+      assert.match(sharedText, /Partial reply/);
+      assert.match(sharedText, /Attachment: unreadable\.png/);
+      await reader.evaluate(() => {
+        window.jspdf = undefined;
+        window.print = () => { window.printFallbackOpened = true; };
+      });
+      await saveShared.click();
+      await reader.waitForFunction(() => window.printFallbackOpened === true);
+    } finally {
+      await reader.close();
+    }
+
     let evidence;
     await page.route('**/chat', async route => {
       const request = route.request();

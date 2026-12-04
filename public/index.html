@@ -1532,6 +1532,12 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
 .post-editor-refinements button,.post-editor-platforms button,.post-editor-nav button{white-space:nowrap}
 #postCardEditor menu,#shareWaveDialog menu{flex-wrap:wrap}
 #shareWaveText{white-space:pre-wrap;overflow-wrap:anywhere;max-height:55dvh;overflow:auto;font:inherit}
+#documentExportDialog menu{grid-template-columns:repeat(2,minmax(0,1fr))}
+#documentExportDialog menu button:last-child{grid-column:2;justify-self:end}
+#documentExportStatus:empty{display:none}
+#lakeShareDialog menu:has(#shareSavePdf:not([hidden])){grid-template-columns:minmax(0,1fr) auto auto}
+.wave-incomplete,#documentExportNotice{color:#ffd386}
+.wave-incomplete{font-size:12px;margin:3px 0 6px}
 @media(max-width:600px){.post-editor-layout{grid-template-columns:1fr}.post-editor-layout canvas{max-height:50dvh}}
 #memoryCabin{max-height:88dvh;overflow:auto}
 #memoryCabin section{margin:14px 0;padding:10px;border:1px solid var(--dock-border);border-radius:8px}
@@ -1672,7 +1678,7 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
         <div onclick="shareLakeInvite()">🌊 Invite someone to jump in</div>
         <div onclick="openSessionShare()">🔗 Share this Tide</div>
         <div onclick="openExcerptShare()">✂️ Share Tide excerpts</div>
-        <div onclick="exportAsTxt()">📄 Export as .txt</div>
+        <div onclick="openTideDocuments()">📄 Download Tide files</div>
         <div onclick="exportAsPDF()">📊 Printable transcript / PDF</div>
         <div onclick="openTideAudio()">♫ Export Tide audio</div>
       </div>
@@ -2266,7 +2272,21 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
       <button type="button" onclick="openWaveShareImage()">Share as image</button>
       <button type="button" onclick="openWaveAudio()">Export audio</button>
       <button type="button" onclick="copyOriginalWave()">Copy text</button>
-      <button type="button" onclick="exportOriginalWaveText()">Export .txt</button>
+      <button type="button" onclick="openDocumentExport(originalShareDocument)">Download files</button>
+      <button>Close</button>
+    </menu>
+  </form>
+</dialog>
+<dialog class="lake-share-dialog" id="documentExportDialog" aria-labelledby="documentExportTitle">
+  <form method="dialog">
+    <h2 id="documentExportTitle">Download files</h2>
+    <p id="documentExportNotice" hidden></p>
+    <p id="documentExportStatus" role="status"></p>
+    <menu>
+      <button type="button" onclick="saveDocumentFormat('pdf')" data-document-format data-primary>PDF</button>
+      <button type="button" onclick="saveDocumentFormat('txt')" data-document-format>Plain text (.txt)</button>
+      <button type="button" onclick="saveDocumentFormat('md')" data-document-format>Markdown (.md)</button>
+      <button type="button" onclick="saveDocumentFormat('html')" data-document-format>HTML</button>
       <button>Close</button>
     </menu>
   </form>
@@ -2285,7 +2305,7 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
       <div class="excerpt-actions" aria-label="Selected excerpt actions" role="group">
         <button type="button" data-excerpt-action onclick="startTideFromExcerpts()">Start new Tide</button>
         <button type="button" data-excerpt-action onclick="copySelectedExcerpts()">Copy text</button>
-        <button type="button" data-excerpt-action onclick="downloadSelectedExcerpts()">Download .txt</button>
+        <button type="button" data-excerpt-action onclick="openExcerptDocuments()">Download files</button>
         <button type="button" data-excerpt-action onclick="openExcerptAudio()">Export audio</button>
       </div>
     </div>
@@ -2334,9 +2354,11 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
       <button type="button" onclick="shareLakeCard('x')">𝕏</button>
     </div>
     <p class="share-platform-note" id="sharePlatformNote" hidden>Shares a polished image and includes the Lake link.</p>
+    <p id="sharePdfStatus" role="status" hidden></p>
     <menu>
       <button type="button" id="shareSaveCard" onclick="saveCurrentShareCard()" hidden>♡ Save to Post Cards</button>
       <button type="button" id="sharePrimary" data-primary onclick="runPrimaryShare()">Share invite</button>
+      <button type="button" id="shareSavePdf" onclick="saveTidePdf(this)" hidden>Save PDF</button>
       <button value="cancel">Cancel</button>
     </menu>
   </form>
@@ -2566,6 +2588,8 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
 <script src="/adaptive-suggestions.js"></script>
 <script src="/export-names.js"></script>
 <script src="/pdf-export.js"></script>
+<script src="/transcript-format.js"></script>
+<script src="/document-export.js"></script>
 <script src="/post-cards.js"></script>
 <script>
 // ============================================
@@ -6813,7 +6837,7 @@ async function sendWave(options = {}) {
       const cleanReflection = options.action==='rename-tide'
         ? renameSaved?`🌊 Tide renamed: **${data.tideTitle}**`:'The Tide title could not be saved, so its original title is unchanged.'
         : suggestionResult.text;
-      if(origin.showAdaptiveSuggestions && cleanReflection && !suggestionResult.suggestions.length){
+      if(!data.replyIncomplete && origin.showAdaptiveSuggestions && cleanReflection && !suggestionResult.suggestions.length){
         if(options.guide)suggestionResult.suggestions.push(...guideNextWaves());
         else suggestionResult.suggestions.push({label:'Find one useful next step',kind:'action',prompt:'Based on what I asked and your last reply, suggest one concrete next step that builds on our conversation. If there is no action to take, give me one useful angle I have not considered.'});
       }
@@ -6822,6 +6846,7 @@ async function sendWave(options = {}) {
         suggestionResult.suggestions=LakeAdaptiveSuggestions.ensureAlwaysSuggestions(suggestionResult,true).suggestions;
       }
       const reply = { role: 'assistant', content: cleanReflection, time: reflectionTime,
+        ...(data.replyIncomplete === true ? {replyIncomplete:true} : {}),
         ...(options.mirror?{mirror:options.mirror}:{}),
         ...(origin.showAdaptiveSuggestions ? {evenWaveSet:true} : {}),
         ...(options.guide ? {guide:true} : {}),
@@ -6924,6 +6949,7 @@ function appendLakeWave(text, timeStr, scroll, snapshot, archiveCoverage, archiv
     <div class="wave-avatar">🌊</div>
     <div class="wave-content">
       <div class="wave-sender">${messageRef?.mirror ? (messageRef.mirror.control==='talk' || messageRef.mirror.control==='resume' || messageRef.mirror.control==='start' ? 'Mirror · Simulated you' : 'The Lake · Mirror exercise') : 'The Lake'}</div>
+      ${messageRef?.replyIncomplete ? '<div class="wave-incomplete">' + LakeDocumentExport.partialNotice + '</div>' : ''}
       <div class="wave-bubble">${snapshot
         ? `<strong>AI handoff ready</strong><div>${snapshot.sessionCount} conversation${snapshot.sessionCount === 1 ? '' : 's'} · ${snapshot.messageCount} source messages</div><details class="snapshot-details"><summary>View JSON</summary><pre class="snapshot-json">${escapeHTML(text)}</pre></details>`
         : formatReflection(text,Boolean(messageRef?.sectionsExpanded))}</div>
@@ -7363,6 +7389,8 @@ function configureShareDialog(mode,wave=null,card=null){
   document.getElementById('shareCardPreview').hidden=!isMessage;
   document.getElementById('sharePlatformNote').hidden=!isMessage;
   document.getElementById('shareSaveCard').hidden=!isMessage;
+  document.getElementById('shareSavePdf').hidden=!isSession;
+  document.getElementById('sharePdfStatus').hidden=true;
   const primary=document.getElementById('sharePrimary');
   primary.hidden=false;
   primary.disabled=isExcerpt;
@@ -7422,6 +7450,7 @@ function selectedTideExcerpts({local=false}={}){
       const unchanged=editor.value===original;
       return {
         role:message.role, time:message.time, mood:message.mood,
+        ...(message.replyIncomplete ? {replyIncomplete:true} : {}),
         ...(message.mirror?{mirror:{mode:message.mirror.mode,simulated:message.role==='assistant'}}:{}),
         content:unchanged?message.content:editor.value,
         ...(local && unchanged && message.attachments?.length?{attachments:structuredClone(message.attachments)}:{})
@@ -7455,17 +7484,10 @@ async function copySelectedExcerpts(){
   const text=excerptText();
   if(!text)return;
   try{await navigator.clipboard.writeText(text);showToast('Selected excerpts copied.');}
-  catch{showToast('Could not copy the excerpts. Use Download .txt.');}
+  catch{showToast('Could not copy the excerpts. Use Download files.');}
 }
-function downloadSelectedExcerpts(){
-  const text=excerptText();
-  if(!text)return;
-  const url=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}));
-  const link=document.createElement('a');
-  link.href=url;
-  link.download=LakeExportNames.artifact('tide-excerpts','txt');
-  link.click();
-  setTimeout(()=>URL.revokeObjectURL(url),1000);
+function openExcerptDocuments(){
+  openDocumentExport(documentExportData('tide-excerpts',selectedTideExcerpts().map(documentExportMessage)));
 }
 async function startTideFromExcerpts(){
   const history=selectedTideExcerpts({local:true});
@@ -7643,6 +7665,7 @@ async function shareAsGroupSession(passphrase='') {
       time: session.time,
       history: session.history.filter(shareableTideMessage).map(message => ({
         role: message.role, content: message.content, time: message.time, mood:message.mood,
+        ...(message.role==='assistant' && message.replyIncomplete===true ? {replyIncomplete:true} : {}),
         ...(message.mirror?{mirror:message.mirror}:{}),
         attachments: (message.attachments || []).map(file => ({name:file.name,data:file.data}))
       }))
@@ -7758,7 +7781,10 @@ function sessionTranscriptText() {
     const sender = isUser ? '👤 YOU' : '🌊 THE LAKE';
     const time   = wave.querySelector('.wave-time')?.innerText || '';
     const text   = canonicalMessageText(wave);
-    if (text) transcript += `[${time}] ${sender}:\n${text}\n\n`;
+    if (text) {
+      const notice=wave._lakeMessageRef?.replyIncomplete ? '['+LakeDocumentExport.partialNotice+']\n\n' : '';
+      transcript += `[${time}] ${sender}:\n${notice}${text}\n\n`;
+    }
   });
   return transcript;
 }
@@ -7789,16 +7815,7 @@ async function exportSplitTranscriptZip(){
   } catch(error){showToast('Could not export the split transcript: '+error.message);}
 }
 
-function exportAsTxt() {
-  const transcript=sessionTranscriptText();
-  const a  = document.createElement('a');
-  a.href   = URL.createObjectURL(new Blob([transcript], { type: 'text/plain' }));
-  a.download = LakeExportNames.sessionTranscript('txt',undefined,currentExportTitle());
-  a.click();
-  document.getElementById('shareMenu').style.display = 'none';
-}
-
-function exportAsPDF() {
+function tideTranscriptMessages() {
   const waves = document.querySelectorAll('.wave');
   const messages=[];
   waves.forEach(wave => {
@@ -7808,8 +7825,14 @@ function exportAsPDF() {
     const message = wave._lakeMessageRef;
     const privateSnapshot = ['total','both'].includes(message?.snapshot?.scope) ||
       ['snapshot-total','snapshot-both'].includes(message?.action);
-    if(text)messages.push({sender:isUser?'You':'The Lake',role:isUser?'user':'lake',time,text,privateSnapshot});
+    if(text)messages.push({sender:isUser?'You':'The Lake',role:isUser?'user':'lake',time,text,privateSnapshot,
+      replyIncomplete:message?.replyIncomplete===true});
   });
+  return messages;
+}
+
+function exportAsPDF() {
+  const messages=tideTranscriptMessages();
   if(!messages.length){showToast('Start a conversation before exporting.');return;}
   try {
     LakePdfExport.open({title:currentExportTitle(),messages});
@@ -7818,6 +7841,93 @@ function exportAsPDF() {
     console.warn('Transcript export failed:',error);
   }
   document.getElementById('shareMenu').style.display = 'none';
+}
+
+let activeDocumentExport=null;
+const documentExportDialog=document.getElementById('documentExportDialog');
+const documentScopeLabels={wave:'Wave','wave-excerpt':'selected text',tide:'Tide','tide-excerpts':'Tide excerpts'};
+
+function documentExportMessage(message){
+  const isUser=message.role==='user';
+  return {sender:isUser?'You':'The Lake',role:isUser?'user':'lake',time:message.time,text:message.content,
+    replyIncomplete:message.replyIncomplete===true};
+}
+
+function documentExportData(scope,messages){
+  const tideTitle=currentExportTitle() || 'Tide';
+  const title=scope==='tide'?tideTitle:tideTitle+' · '+documentScopeLabels[scope];
+  return {title,scope,tideTitle,messages:messages.filter(message=>message.text?.trim())};
+}
+
+function tideDocumentData({shareable=false}={}){
+  const messages=shareable
+    ? chatHistory.filter(shareableTideMessage).map(documentExportMessage)
+    : tideTranscriptMessages();
+  return documentExportData('tide',messages);
+}
+
+function waveDocumentData(wave,selection){
+  return documentExportData(selection?'wave-excerpt':'wave',[documentExportMessage({
+    role:wave.classList.contains('user-wave')?'user':'assistant',
+    time:wave.querySelector('.wave-time')?.textContent,
+    content:selection || canonicalMessageText(wave),
+    replyIncomplete:wave._lakeMessageRef?.replyIncomplete
+  })]);
+}
+
+function openTideDocuments(){
+  document.getElementById('shareMenu').style.display='none';
+  openDocumentExport(tideDocumentData());
+}
+
+function openDocumentExport(data){
+  if(!data?.messages.length){showToast('There is no text to download yet.');return;}
+  activeDocumentExport=data;
+  document.getElementById('documentExportTitle').textContent='Download '+documentScopeLabels[data.scope];
+  const notice=document.getElementById('documentExportNotice');
+  notice.textContent=LakeDocumentExport.partialNotice;
+  notice.hidden=!data.messages.some(message=>message.replyIncomplete);
+  document.getElementById('documentExportStatus').textContent='';
+  documentExportDialog.querySelectorAll('[data-document-format]').forEach(button=>{button.disabled=false;});
+  if(!documentExportDialog.open)documentExportDialog.showModal();
+}
+
+documentExportDialog.addEventListener('close',()=>{
+  if(!documentExportDialog.open)activeDocumentExport=null;
+});
+
+async function saveDocumentFormat(type){
+  const data=activeDocumentExport;
+  if(!data)return;
+  const status=document.getElementById('documentExportStatus');
+  const controls=documentExportDialog.querySelectorAll('[data-document-format]');
+  controls.forEach(button=>{button.disabled=true;});
+  status.textContent='Preparing download…';
+  try {
+    await LakeDocumentExport.download(data,type);
+    if(activeDocumentExport===data)status.textContent='Download started.';
+  } catch {
+    if(activeDocumentExport===data)status.textContent='Could not create the file. Try again or choose another format.';
+  } finally {
+    if(activeDocumentExport===data)controls.forEach(button=>{button.disabled=false;});
+  }
+}
+
+async function saveTidePdf(button){
+  const data=tideDocumentData({shareable:true});
+  const status=document.getElementById('sharePdfStatus');
+  status.hidden=false;
+  if(!data.messages.length){status.textContent='There is no text to download yet.';return;}
+  status.textContent='Preparing PDF…';
+  button.disabled=true;
+  try {
+    await LakeDocumentExport.download(data,'pdf');
+    status.textContent='PDF download started.';
+  } catch {
+    status.textContent='Could not create the PDF. Try again.';
+  } finally {
+    button.disabled=false;
+  }
 }
 
 // ============================================
@@ -8314,6 +8424,7 @@ document.querySelectorAll('[data-speech-jump]').forEach(bindSpeechJumpButton);
 
 let originalShareMessage='';
 let originalShareAudioText='';
+let originalShareDocument=null;
 function originalWaveShareText(){
   return `🌊 A Wave from The Great Lake\n\n${originalShareMessage}\n\nCreate your own Tide:\n${LAKE_PUBLIC_URL}`;
 }
@@ -8330,8 +8441,9 @@ function formatSharedWaveText(value){
     .replace(/[ \t]+$/gm,'')
     .replace(/\n{3,}/g,'\n\n').trim();
 }
-function shareMessage(waveEl){
-  const text=messageActionText(waveEl);
+function shareMessage(waveEl,selection=selectedMessageText(waveEl)){
+  originalShareDocument=waveDocumentData(waveEl,selection);
+  const text=selection || canonicalMessageText(waveEl);
   originalShareMessage=formatSharedWaveText(text);
   originalShareAudioText=readingText(text);
   document.getElementById('shareWaveText').textContent=originalWaveShareText();
@@ -8345,11 +8457,6 @@ async function shareOriginalWave(){
   const text=document.getElementById('shareWaveText').textContent;
   if(!navigator.share)return copyOriginalWave();
   try{await navigator.share({text});}catch(error){if(error.name!=='AbortError')showToast('Could not share this Wave. Use Copy text.');}
-}
-function exportOriginalWaveText(){
-  const text=originalWaveShareText();const link=document.createElement('a');
-  link.href=URL.createObjectURL(new Blob([text],{type:'text/plain'}));link.download=LakeExportNames.artifact('shared-wave-'+currentExportTitle(),'txt');link.click();
-  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 }
 function drawWaveShareImage(message){
   const canvas=document.createElement('canvas');
@@ -8430,7 +8537,6 @@ function messageSource(waveEl){return {sessionId:currentSessionId,role:waveEl.cl
 function jumpToMessageTop(waveEl){waveEl?.scrollIntoView({behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});}
 function replyToMessage(waveEl){const source=messageSource(waveEl);globalThis.pendingReplySource=source;const input=document.getElementById('lakeInput');input.value=`Regarding this wave:\n“${source.content.slice(0,500)}${source.content.length>500?'…':''}”\n\n`;input.focus();scheduleInputResize(input);}
 function branchFromMessage(waveEl){const source=messageSource(waveEl);newSession();globalThis.pendingBranchSource=source;const input=document.getElementById('lakeInput');input.value=`Start a new current from this wave:\n“${source.content.slice(0,900)}${source.content.length>900?'…':''}”\n\n`;input.focus();scheduleInputResize(input);}
-function exportMessage(waveEl){const text=messageActionText(waveEl);const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([text],{type:'text/plain'}));link.download=LakeExportNames.artifact('message-'+currentExportTitle(),'txt');link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);}
 function toggleFavorite(waveEl,button){const ref=waveEl._lakeMessageRef;const next=!(ref?.favorite||waveEl.dataset.favorite==='true');waveEl.dataset.favorite=String(next);if(ref)ref.favorite=next;button.textContent=next?'★ Favorite':'☆ Favorite';button.title=next?'Remove from favorites':'Favorite';button.setAttribute('aria-label',button.title);saveSession().catch(()=>{});showToast(next?'Saved to favorites':'Removed from favorites');}
 
 function regenerateMessage(waveEl) {
@@ -8546,11 +8652,16 @@ function buildBubbleActions(waveEl, isLake) {
   const actions = document.createElement('div');
   actions.className = 'bubble-actions';
   const add=(label,handler,title='')=>{const button=document.createElement('button');button.className='bubble-action-btn';button.textContent=label;button.onclick=handler;if(title){button.title=title;button.setAttribute('aria-label',title);}actions.append(button);return button;};
+  let pointerSelection='';
+  actions.addEventListener('pointerdown',()=>{pointerSelection=selectedMessageText(waveEl);});
+  actions.addEventListener('pointercancel',()=>{pointerSelection='';});
+  const selectionForAction=event=>(event.detail && pointerSelection) || selectedMessageText(waveEl);
   add('🔊 Speak',()=>speakMessage(waveEl),'Speak');
   add('📋 Copy',()=>copyText(messageActionText(waveEl)),'Copy');
   add('↑ Message top',()=>jumpToMessageTop(waveEl),'Message top');
   const pinBtn=add(waveEl._lakeMessageRef?.pinned?'📌 Unpin':'📌 Pin',()=>pinToCurrents(waveEl,pinBtn),'Pin');
-  add('↗ Share',()=>shareMessage(waveEl),'Share');
+  add('↗ Share',event=>shareMessage(waveEl,selectionForAction(event)),'Share');
+  add('↓ Download',event=>openDocumentExport(waveDocumentData(waveEl,selectionForAction(event))),'Download files');
   add('↩ Reply To',()=>replyToMessage(waveEl),'Reply');
   add('🌊 New Current',()=>branchFromMessage(waveEl),'New Current');
   const favorite=add(waveEl._lakeMessageRef?.favorite?'★ Favorite':'☆ Favorite',()=>toggleFavorite(waveEl,favorite),waveEl._lakeMessageRef?.favorite?'Remove from favorites':'Favorite');

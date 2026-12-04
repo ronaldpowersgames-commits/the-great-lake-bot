@@ -422,6 +422,87 @@ function routeContext(reply = () => 'Test reflection') {
   return { requests, handler, uploads, context, postCards };
 }
 
+test('long chat replies continue after the last complete line without duplicating the document', async () => {
+  const first = '# Field guide\n\nBegin with the agreed scope.\nHalf-written sentence';
+  const rest = '# Field guide\n\nBegin with the agreed scope.\n\n## Next section\n\nFinish the work.';
+  const { handler, requests } = routeContext(args => args.max_completion_tokens === 6000
+    ? { message: { content: first }, finish_reason: 'length' }
+    : { message: { content: rest }, finish_reason: 'stop' });
+  let result;
+  await handler({ body: { message: 'Write the complete field guide as a PDF', showSuggestions: 'true' }, files: [] },
+    { json(value) { result = value; }, status() { return this; } });
+  assert.equal(requests.length, 2);
+  assert.match(requests[0].messages[0].content, /write the complete requested content directly in the visible reply/);
+  assert.equal(requests[1].messages.at(-2).content, '# Field guide\n\nBegin with the agreed scope.');
+  assert.equal(result.reflection, rest);
+  assert.equal(result.replyIncomplete, undefined);
+});
+
+test('continuing a truncated code block preserves the existing fence and indentation', async () => {
+  const first = '```js\nfunction launch() {\n  runPa';
+  const rest = '  runPart();\n}\n```';
+  const { handler, requests } = routeContext(args => args.max_completion_tokens === 6000
+    ? { message: { content: first }, finish_reason: 'length' }
+    : { message: { content: rest }, finish_reason: 'stop' });
+  let result;
+  await handler({ body: { message: 'Write the launch script' }, files: [] },
+    { json(value) { result = value; }, status() { return this; } });
+  assert.equal(requests[1].messages.at(-2).content, '```js\nfunction launch() {');
+  assert.equal(result.reflection, '```js\nfunction launch() {\n  runPart();\n}\n```');
+});
+
+test('continuation can join a long unfinished line without inserting white space', async () => {
+  const first = 'The guide should include ' + 'a separate section with enough detail for review, '.repeat(8) + 'and an appen';
+  const { handler, requests } = routeContext(args => args.max_completion_tokens === 6000
+    ? { message: { content: first }, finish_reason: 'length' }
+    : { message: { content: first.slice(-100) + 'dix.' }, finish_reason: 'stop' });
+  let result;
+  await handler({ body: { message: 'Write the complete guide' }, files: [] },
+    { json(value) { result = value; }, status() { return this; } });
+  assert.equal(requests[1].messages.at(-2).content, first);
+  assert.ok(requests[1].messages.at(-1).content.includes(JSON.stringify(first.slice(-100))));
+  assert.equal(result.reflection, first + 'dix.');
+});
+
+test('reply recovery keeps partial text if the continuation is cut short again or fails', async () => {
+  for (const retryFails of [true, false]) {
+    const first = 'The first section is complete.\nA partial second section';
+    const rest = '\n\n## Second section\nMore usable text that stopped';
+    const { handler, requests } = routeContext(args => {
+      if (args.max_completion_tokens === 6000) return { message: { content: first }, finish_reason: 'length' };
+      if (retryFails) throw new Error('Request timed out');
+      return { message: { content: rest }, finish_reason: 'length' };
+    });
+    let result;
+    await handler({ body: { message: 'Write the full guide', showSuggestions: 'true' }, files: [] },
+      { json(value) { result = value; }, status() { return this; } });
+    assert.equal(requests.length, 2);
+    assert.equal(result.reflection, retryFails ? first : 'The first section is complete.' + rest);
+    assert.equal(result.replyIncomplete, true);
+  }
+});
+
+test('a truncated response without visible text retries the same prompt at a higher limit', async () => {
+  const { handler, requests } = routeContext(args => args.max_completion_tokens === 6000
+    ? { message: { content: null }, finish_reason: 'length' } : 'Complete reply');
+  let result;
+  await handler({ body: { message: 'Write the full report' }, files: [] },
+    { json(value) { result = value; }, status() { return this; } });
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].messages, requests[0].messages);
+  assert.ok(requests[1].max_completion_tokens > requests[0].max_completion_tokens);
+  assert.equal(result.reflection, 'Complete reply');
+});
+
+test('structured chat actions reject truncated output without a freeform retry', async () => {
+  const { handler, requests } = routeContext(() => ({ message: { content: 'Unfinished action' }, finish_reason: 'length' }));
+  let status;
+  await handler({ body: { message: 'Summarize the meeting', action: 'tsummarize' }, files: [] },
+    { json() {}, status(code) { status = code; return this; } });
+  assert.equal(status, 502);
+  assert.equal(requests.length, 1);
+});
+
 test('ordinary replies validate Captain evidence and route explicit introductions to Crew review', async () => {
   const message = 'I prefer written agendas. My teammate Jamie Vale owns the calendar.';
   const candidates = [

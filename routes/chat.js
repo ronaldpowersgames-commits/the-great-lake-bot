@@ -43,6 +43,50 @@ const CHUNK_CHARS = 8000;
 const MAX_DOCUMENT_CHARS = 320000;
 const summaryCache = new Map();
 const SUMMARY_CACHE_TTL_MS = 10 * 60 * 1000;
+const CHAT_OUTPUT_TOKENS = 6000;
+const CHAT_RETRY_TOKENS = 10000;
+const CHAT_RETRY_TIMEOUT_MS = 45000;
+
+function visibleReply(content) {
+  if (typeof content !== 'string') return '';
+  return content.split(/^[ \t]*(?:LAKE_PROFILE_JSON\b|PLAYER_TAGS_JSON\b|LAKE_PROMPTS_JSON\b|LAKE_STOP_NEXT_WAVES\b|TIDE_TITLE:)/im, 1)[0].trimEnd();
+}
+
+function continuationCheckpoint(partial) {
+  let openFence = null;
+  for (const [, fence, info] of partial.matchAll(/^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/gm)) {
+    if (!openFence) openFence = fence;
+    else if (fence[0] === openFence[0] && fence.length >= openFence.length && !info.trim()) openFence = null;
+  }
+  const lastLine = partial.lastIndexOf('\n');
+  if (!openFence && /[.!?][”"'\])]*$/u.test(partial)) {
+    return { text: partial, separator: ' ' };
+  }
+  let checkpoint = lastLine;
+  if (!openFence) {
+    for (const match of partial.matchAll(/[.!?][”"'\])]*(?=\s)/gu)) {
+      checkpoint = Math.max(checkpoint, match.index + match[0].length);
+    }
+  }
+  if (checkpoint > 0 && partial.length - checkpoint < 250) {
+    return { text: partial.slice(0, checkpoint).trimEnd(), separator: checkpoint === lastLine ? '\n' : ' ' };
+  }
+  return { text: partial, separator: '' };
+}
+
+function appendContinuation({ text, separator }, continuation) {
+  if (!text || !continuation.trim()) return text || continuation;
+  const tail = continuation.trimStart();
+  if (tail.startsWith(text)) return tail;
+  for (let length = Math.min(300, text.length, tail.length); length >= 20; length--) {
+    if (text.endsWith(tail.slice(0, length))) return text + tail.slice(length);
+  }
+  if (/^\r?\n/.test(continuation)) return text + continuation;
+  if (separator && /^(?:#{1,6}\s|[-+*]\s|\d+[.)]\s|>|`{3,}|~{3,})/.test(tail)) {
+    return text + '\n' + continuation;
+  }
+  return text + separator + continuation;
+}
 
 // ======================================================
 // OPENAI CLIENT
@@ -875,9 +919,14 @@ For debate-end, stop debating, briefly summarize the strongest argument and offe
 Current action: ${req.body.action}.\n`
       : '';
 
+    const freeformReply = !req.body.action && !mirror && !snapshotScope;
+    const fileOutputDirective = freeformReply
+      ? '\nDOCUMENT REQUESTS: When the user asks for a downloadable document, write the complete requested content directly in the visible reply. Use Markdown for formatted documents or the exact plain text or source format requested. The Lake provides download options for the reply. Do not claim to attach or deliver an external file.\n'
+      : '';
+
     // Build final messages array for ChatGPT
     const messages = [
-      { role: "system", content: systemPrompt + summaryDirective + mirrorMode.directive(mirror) + blindDirective + debateDirective },
+      { role: "system", content: systemPrompt + summaryDirective + mirrorMode.directive(mirror) + blindDirective + debateDirective + fileOutputDirective },
       ...(req.body.action==='mirror-blind' ? [] : conversationHistory.map(m => ({ role: m.role, content: m.content }))),
       { role: "user", content: userMessageContent }
     ];
@@ -889,15 +938,62 @@ Current action: ${req.body.action}.\n`
     const response = await client.chat.completions.create({
       model: CHAT_MODEL,
       messages,
-      max_completion_tokens: 6000,
+      max_completion_tokens: CHAT_OUTPUT_TOKENS,
       ...(snapshotScope ? { response_format: snapshots.responseFormat } : {})
     }, {
       timeout: 60000
     });
 
-    const reply = response.choices?.[0]?.message?.content;
-    if (response.choices?.[0]?.finish_reason === 'length') {
-      return res.status(502).json({ error: 'The analysis did not finish', details: 'The response was cut short. Ask for a shorter read or split the conversation into smaller batches.' });
+    let reply = response.choices?.[0]?.message?.content;
+    const wasTruncated = response.choices?.[0]?.finish_reason === 'length';
+    let replyIncomplete = false;
+    let usage = response.usage;
+    if (wasTruncated) {
+      if (!freeformReply) {
+        return res.status(502).json({ error: 'The analysis did not finish', details: 'The response was cut short. Ask for a shorter read or split the conversation into smaller batches.' });
+      }
+      const partial = visibleReply(reply);
+      const checkpoint = continuationCheckpoint(partial);
+      reply = partial;
+      replyIncomplete = true;
+
+      const continueInstruction = 'Continue the answer to my original request immediately from the endpoint above. Return only the remaining content in the same document, formatting, and language. Preserve the detail I requested, cover any remaining sections, and finish the answer. Preserve paragraph breaks and continue any open code fence without repeating its opening. Do not restart, restate prior sections, or discuss the interruption.';
+      const repeatTail = checkpoint.text && !checkpoint.separator
+        ? ' Begin by repeating exactly this tail before continuing, so the app can join the text: ' + JSON.stringify(checkpoint.text.slice(-100))
+        : '';
+      try {
+        const recovered = await client.chat.completions.create({
+          model: CHAT_MODEL,
+          messages: checkpoint.text ? [
+            ...messages,
+            { role: 'assistant', content: checkpoint.text },
+            { role: 'user', content: continueInstruction + repeatTail }
+          ] : messages,
+          max_completion_tokens: CHAT_RETRY_TOKENS
+        }, { timeout: CHAT_RETRY_TIMEOUT_MS, maxRetries: 0 });
+        const choice = recovered.choices?.[0];
+        const remaining = choice?.message?.content;
+        const finished = choice?.finish_reason == null || choice.finish_reason === 'stop';
+        const usable = typeof remaining === 'string' && remaining.trim() && (finished || choice.finish_reason === 'length');
+        if (usable) {
+          const combined = appendContinuation(checkpoint, finished ? remaining : visibleReply(remaining));
+          if (combined.trim() && combined.trim() !== checkpoint.text.trim()) {
+            reply = combined;
+            replyIncomplete = !finished;
+          }
+        }
+        if (recovered.usage) {
+          usage = { ...usage, ...recovered.usage };
+          for (const key of ['prompt_tokens','completion_tokens','total_tokens']) {
+            if (Number.isFinite(recovered.usage[key])) usage[key] += response.usage?.[key] || 0;
+          }
+        }
+      } catch (error) {
+        console.warn('Long reply recovery unavailable:', error.status || error.name);
+      }
+      if (replyIncomplete && !reply.trim()) {
+        return res.status(502).json({ error: 'The analysis did not finish', details: 'The response stopped before any usable text was available. Try again or ask for one section at a time.' });
+      }
     }
 
     if (!reply) {
@@ -944,7 +1040,7 @@ Current action: ${req.body.action}.\n`
     const tideTitle=titleDirective && tideTitleMatch ? tideTitleMatch[1].trim().slice(0,64) : '';
     if(tideTitleMatch)reflection=reflection.replace(/^TIDE_TITLE:[^\r\n]*$/gim,'').trim();
     if(stopNextWaves)reflection=reflection.replace(/LAKE_PROMPTS_JSON[\s\S]*?(?:END_LAKE_PROMPTS_JSON|$)/gi,'').trim();
-    if(!stopNextWaves && !mirror && !snapshotScope && req.body.showSuggestions==='true'){
+    if(!wasTruncated && !stopNextWaves && !mirror && !snapshotScope && req.body.showSuggestions==='true'){
       const parsed=adaptiveSuggestions.extract(reflection);
       let recentIntents=[];
       try {
@@ -981,6 +1077,7 @@ Current action: ${req.body.action}.\n`
     }
     res.json({
       reflection,
+      ...(replyIncomplete ? { replyIncomplete: true } : {}),
       ...(tideTitle ? {tideTitle} : {}),
       ...(stopNextWaves ? { stopNextWaves: true } : {}),
       ...(profileUpdates.length ? {profileUpdates} : {}),
@@ -988,7 +1085,7 @@ Current action: ${req.body.action}.\n`
       model: response.model || CHAT_MODEL,
       governance: 'Rules 1-27 active',
       mood,
-      usage: response.usage || {}
+      usage: usage || {}
     });
 
   } catch (err) {

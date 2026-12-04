@@ -59,6 +59,27 @@
       y += 10;
     }
 
+    function writeImage(image, left, right) {
+      const { naturalWidth, naturalHeight } = image;
+      if (!naturalWidth || !naturalHeight) return;
+      const scale = Math.min(1, (right - left) / naturalWidth, (pageBottom - margin - 26) / naturalHeight);
+      const imageWidth = naturalWidth * scale;
+      const imageHeight = naturalHeight * scale;
+      canvas.width = Math.ceil(imageWidth * 2);
+      canvas.height = Math.ceil(imageHeight * 2);
+      let imageData;
+      try {
+        ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+        imageData = canvas.toDataURL('image/png');
+      } catch {
+        return;
+      }
+      room(imageHeight + 12);
+      const top = y;
+      paint(() => doc.addImage(imageData, 'PNG', left, top, imageWidth, imageHeight));
+      y += imageHeight + 4;
+    }
+
     function writeRuns(runs, { size=11, color=colors.text, x=margin, right=width-margin, bold=false }={}) {
       const lineHeight = size * 1.48;
       const maxWidth = right - x;
@@ -195,6 +216,10 @@
         }
         if (kind === 'code') {
           writeRuns([{ text:block.lines.join('\n'), tag:'code' }], { x:left+8, right, size:10 });
+          continue;
+        }
+        if (kind === 'image') {
+          writeImage(block.image, left, right);
           continue;
         }
         const marker = { ordered:block.marker, bullet:'•', check:block.checked ? '☑' : '☐' }[kind];

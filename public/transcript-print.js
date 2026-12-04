@@ -14,7 +14,14 @@
   const title = data.title || 'Session Transcript';
   const filename = LakeExportNames.sessionTranscript('pdf', data.created, title);
   const { inlineRuns, transcriptBlocks, appendFormatted } = LakeTranscriptFormat;
-  const formatted = data.messages.map(message => transcriptBlocks(message.text));
+  const { partialNotice } = LakeDocumentExport;
+  const formatted = data.messages.map(message => {
+    const blocks = transcriptBlocks(message.text);
+    if (message.role !== 'user' && message.replyIncomplete === true) {
+      blocks.unshift({ kind: 'paragraph', text: '*' + partialNotice + '*' });
+    }
+    return blocks;
+  });
   document.title = title + ' · The Great Lake';
   element('title').textContent = title;
   element('meta').textContent = data.exported + ' · PDF transcript';
@@ -46,7 +53,10 @@
     }
   }
   const history = data.messages.filter(message => !message.privateSnapshot).map(message => ({
-    role: message.role === 'user' ? 'user' : 'assistant', content: message.text, time: message.time
+    role: message.role === 'user' ? 'user' : 'assistant',
+    content: message.text,
+    time: message.time,
+    ...(message.role !== 'user' && message.replyIncomplete === true ? { replyIncomplete:true } : {})
   }));
   const copyLink = element('copy-link');
   copyLink.hidden = data.localOnly || !history.length ||

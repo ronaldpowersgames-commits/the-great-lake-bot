@@ -2,6 +2,32 @@
 (async function () {
   const title = document.getElementById('title');
   const messages = document.getElementById('messages');
+  const savePdf = document.getElementById('save-shared-pdf');
+
+  async function downloadSharedTide(sharedTitle, transcript, blocks) {
+    savePdf.disabled = true;
+    try {
+      const imageBlocks = blocks.flatMap(messageBlocks => messageBlocks.filter(block => block.kind === 'image'));
+      await Promise.all(imageBlocks.map(({ image }) => {
+        image.loading = 'eager';
+        return image.decode().catch(() => {});
+      }));
+      const exported = new Date();
+      const doc = LakeTranscriptPdf.build({
+        title: sharedTitle,
+        exported: exported.toLocaleString(),
+        messages: transcript,
+        blocks,
+        inlineRuns: LakeTranscriptFormat.inlineRuns
+      });
+      doc.save(LakeExportNames.sessionTranscript('pdf', exported, sharedTitle));
+    } catch {
+      window.print();
+    } finally {
+      savePdf.disabled = false;
+    }
+  }
+
   function unlockShare(url, prompt) {
     const dialog = document.getElementById('unlockDialog');
     const form = document.getElementById('unlockForm');
@@ -59,6 +85,8 @@
     const { appendFormatted, transcriptBlocks } = LakeTranscriptFormat;
     title.textContent = session.name || 'Shared conversation';
     document.title = title.textContent + ' | The Great Lake';
+    const transcript = [];
+    const blocks = [];
     for (const message of session.history) {
       const article = document.createElement('article');
       article.className = message.role === 'user' ? 'user' : 'assistant';
@@ -68,18 +96,26 @@
       sender.textContent = message.role === 'user' ? (message.mirror?'You (Mirror exercise)':'You (conversation author)') : (message.mirror?'The Lake · Mirror exercise':'The Lake');
       const bubble = document.createElement('div');
       bubble.className = 'bubble';
-      appendFormatted(bubble, transcriptBlocks(message.content));
+      const messageBlocks = transcriptBlocks(message.content);
+      if (message.role === 'assistant' && message.replyIncomplete === true) {
+        messageBlocks.unshift({ kind: 'paragraph', text: '*' + LakeDocumentExport.partialNotice + '*' });
+      }
+      appendFormatted(bubble, messageBlocks);
+      transcript.push({ sender: sender.textContent, role: message.role, time: message.time });
+      blocks.push(messageBlocks);
       for (const file of message.attachments || []) {
         const label = document.createElement('div');
         label.className = 'attachment';
         label.textContent = file.name || 'Attachment';
         bubble.appendChild(label);
+        messageBlocks.push({ kind: 'paragraph', text: 'Attachment: ' + label.textContent });
         if (typeof file.data === 'string' && /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(file.data)) {
           const image = document.createElement('img');
           image.src = file.data;
           image.alt = file.name || 'Shared image';
           image.loading = 'lazy';
           bubble.appendChild(image);
+          messageBlocks.push({ kind: 'image', image });
         }
       }
       article.append(sender, bubble);
@@ -89,6 +125,10 @@
         article.appendChild(time);
       }
       messages.appendChild(article);
+    }
+    if (transcript.length) {
+      savePdf.onclick = () => downloadSharedTide(title.textContent, transcript, blocks);
+      savePdf.hidden = false;
     }
     const footer = document.getElementById('rideWaveFooter');
     if (footer) footer.hidden = false;

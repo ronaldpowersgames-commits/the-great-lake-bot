@@ -29,6 +29,7 @@ function publicSession(session) {
       role: message.role,
       content: String(message.content || ''),
       time: String(message.time || ''),
+      ...(message.role === 'assistant' && message.replyIncomplete === true ? { replyIncomplete: true } : {}),
       ...(['drip','shallow','calm','analytical','stormy'].includes(message.mood)?{mood:message.mood}:{}),
       ...(message.mirror ? {mirror:{simulated:message.role==='assistant',mode:message.mirror.mode==='lab'?'lab':'pure'}} : {}),
       attachments: Array.isArray(message.attachments) ? message.attachments.map(file => ({

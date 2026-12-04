@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <title>Shared Conversation | The Great Lake</title>
   <style>
     * { box-sizing: border-box; }
@@ -13,7 +14,11 @@
     header strong { color: #63bafa; font-size: 20px; }
     header span { display: block; color: #a3b5c4; font-size: 12px; }
     main { padding: 20px 16px 40px; }
-    h1 { font-size: 20px; overflow-wrap: anywhere; margin: 0 0 20px; }
+    .tide-heading { display:flex; align-items:flex-start; flex-wrap:wrap; gap:10px 16px; margin-bottom:20px; }
+    h1 { flex:1 1 250px; min-width:0; font-size:20px; overflow-wrap:anywhere; margin:0; }
+    #save-shared-pdf { padding:8px 13px; border:1px solid #3e688c; border-radius:8px; background:#142e49; color:#e5eef6; font:inherit; cursor:pointer; }
+    #save-shared-pdf:hover { border-color:#7fc7fa; }
+    #save-shared-pdf:disabled { opacity:.65; cursor:wait; }
     article { max-width: 92%; margin: 14px 0; }
     article.user { margin-left: auto; }
     .sender { font-size: 12px; color: #a3b5c4; margin-bottom: 4px; }
@@ -58,12 +63,28 @@
     #unlockDialog button { cursor:pointer; }
     #unlockDialog button[type="submit"] { background:#176096; }
     #unlockError { display:block; color:#ffd1bb; margin:8px 0; }
+    @media print {
+      body { background:#fff; color:#172033; }
+      header { border-color:#dbeafe; }
+      header strong, .bubble :is(h2,h3,h4), a { color:#075985; }
+      header span, .sender, time, .attachment { color:#526477; }
+      main { padding:16px 0 0; }
+      .sender { break-after:avoid; }
+      article { max-width:none; }
+      .bubble, .user .bubble, .bubble pre { background:#fff; color:#172033; border-color:#dbeafe; }
+      .bubble blockquote { color:inherit; }
+      .bubble img { break-inside:avoid; }
+      #save-shared-pdf, #rideWaveFooter, #unlockDialog { display:none; }
+    }
   </style>
 </head>
 <body>
   <header><div><strong>The Great Lake</strong><span>Shared conversation · Read only</span></div></header>
   <main>
-    <h1 id="title">Loading conversation...</h1>
+    <div class="tide-heading">
+      <h1 id="title">Loading conversation...</h1>
+      <button type="button" id="save-shared-pdf" hidden>Save as PDF</button>
+    </div>
     <div id="messages" aria-live="polite"></div>
     <footer id="rideWaveFooter" class="ride-wave-footer" hidden><a href="/">🌊 Ride the Wave</a></footer>
   </main>
@@ -77,7 +98,11 @@
       <button type="button" id="cancelUnlock">Cancel</button>
     </form>
   </dialog>
+  <script src="/export-names.js"></script>
+  <script src="/pdf-writer.js"></script>
   <script src="/transcript-format.js"></script>
-  <script src="/shared-view.js?v=3"></script>
+  <script src="/transcript-pdf.js"></script>
+  <script src="/document-export.js"></script>
+  <script src="/shared-view.js?v=4"></script>
 </body>
 </html>
