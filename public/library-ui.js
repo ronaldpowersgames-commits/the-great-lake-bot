@@ -7,6 +7,72 @@ function renderCrewProfileSections(member) {
     const node=document.createElement('section');node.className='crew-profile-section';
     const heading=document.createElement('h4');heading.textContent=title;node.append(heading);container.append(node);return node;
   }
+  const groups = LakeCrewRelationships.normalizeGroups(member.groups);
+  const relationships = LakeCrewRelationships.forMember(member, crewMembers);
+  if (groups.length) {
+    const labels = document.createElement('div');
+    labels.className = 'crew-labels';
+    for (const group of groups) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'crew-label-filter';
+      button.textContent = group;
+      button.onclick = () => openCrewGroup(group);
+      labels.append(button);
+    }
+    section('Groups').append(labels);
+  }
+  if (relationships.length) {
+    const list = document.createElement('ul');
+    list.className = 'crew-connection-list';
+    for (const relationship of relationships) {
+      const person = crewMembers.find(candidate => candidate.id === relationship.memberId);
+      if (!person) continue;
+      const row = document.createElement('li');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'crew-person-link';
+      button.textContent = person.codename || person.name;
+      button.onclick = () => openCrewProfile(crewMembers.findIndex(candidate => candidate.id === person.id));
+      row.append(button, ' · ' + relationship.label);
+      list.append(row);
+    }
+    section('Relationships').append(list);
+  }
+  const links = LakeCrewProfileLinks.normalizeLinks(member.profileLinks);
+  if (links.length || member.isSelf) {
+    const block = section('Profiles & contact');
+    if (links.length) {
+      const list = document.createElement('ul');
+      list.className = 'crew-connection-list';
+      for (const link of links) {
+        const platform = LakeCrewProfileLinks.platforms.find(item => item.type === link.type);
+        const url = LakeCrewProfileLinks.actionUrl(link);
+        const row = document.createElement('li');
+        const value = document.createElement(url ? 'a' : 'span');
+        value.textContent = link.value;
+        if (url) {
+          value.href = url;
+          if (url.startsWith('https://')) {
+            value.target = '_blank';
+            value.rel = 'noopener noreferrer';
+          }
+        }
+        row.append([platform.label, link.label].filter(Boolean).join(' · ') + ' · ', value);
+        list.append(row);
+      }
+      block.append(list);
+    }
+    if (member.isSelf) {
+      const hub = document.createElement('a');
+      hub.className = 'crew-subtle-action';
+      hub.href = '/connections.html?from=crew';
+      hub.target = '_blank';
+      hub.rel = 'noopener noreferrer';
+      hub.textContent = 'Connect my accounts';
+      block.append(hub);
+    }
+  }
   if(member.role) {const role=section('Role');const text=document.createElement('div');text.className='crew-card-context';text.textContent=member.role;role.append(text);}
   for(const [label,value] of [['Organization',member.organization],['Relationship',member.relationship],['Communication style',member.communicationStyle]]){
     if(!value)continue;const block=section(label);const text=document.createElement('div');text.className='crew-card-context';text.textContent=value;block.append(text);
@@ -207,20 +273,43 @@ function showDepthsTab(tab) {
   if(tab==='crew')renderCrewManager();
 }
 function openCrewManager(){showDepthsTab('crew');document.getElementById('depthsPanel').classList.add('show');}
+function openCrewGroup(name) {
+  closeCrewCard();
+  document.getElementById('crewManagerSearch').value = '';
+  openCrewManager();
+  const picker = document.getElementById('crewManagerGroup');
+  picker.value = LakeCrewRelationships.groupKey(name);
+  renderCrewManager();
+  picker.focus();
+}
 function renderCrewManager() {
   const list=document.getElementById('crewManagerList');if(!list)return;list.replaceChildren();
   const query=document.getElementById('crewManagerSearch').value.toLowerCase();
+  const groups = LakeCrewRelationships.listGroups(crewMembers);
+  const picker = document.getElementById('crewManagerGroup');
+  const group = picker.value;
+  picker.replaceChildren(new Option('All Crew', ''));
+  for (const name of groups) picker.add(new Option(name, LakeCrewRelationships.groupKey(name)));
+  picker.value = Array.from(picker.options).some(option => option.value === group) ? group : '';
+  document.getElementById('crewManagerGroupField').hidden = !groups.length;
+  const selected = picker.value ? new Set(LakeCrewRelationships.groupMembers(crewMembers, picker.value).map(member => member.id)) : null;
   const mode=crewSortMode();
   const entries=orderedCrewEntries(mode);
   const movable=entries.filter(([,member])=>!member.isSelf);
   for(const [index,member] of entries) {
-    if(![member.name,member.nickname,member.role,member.context,member.codename].join(' ').toLowerCase().includes(query))continue;
+    if(selected && !selected.has(member.id))continue;
+    const memberships = LakeCrewRelationships.normalizeGroups(member.groups);
+    if(![member.name,member.nickname,member.role,member.context,member.codename,...memberships].join(' ').toLowerCase().includes(query))continue;
     const row=document.createElement('div');row.className='manager-row';
     const name=document.createElement('div');name.className='manager-name';name.textContent=(member.isSelf?'⭐ ':'')+member.name;if(member.isSelf)name.title='This is you';
-    const detail=document.createElement('div');detail.className='manager-detail';detail.textContent=[member.role,member.nickname].filter(Boolean).join(' · ');
+    const detail=document.createElement('div');detail.className='manager-detail';detail.textContent=[member.role,member.nickname,...memberships].filter(Boolean).join(' · ');
     const tools=document.createElement('div');tools.className='manager-tools';
     const label=document.createElement('label');const visible=document.createElement('input');visible.type='checkbox';visible.checked=!member.hidden;visible.setAttribute('aria-label','Show '+member.name+' in sidebar');
-    visible.onchange=()=>{const previous=member.hidden;member.hidden=!visible.checked;try{saveCrew();renderCrew();}catch(error){member.hidden=previous;visible.checked=!previous;showToast('Visibility could not be saved.');console.warn(error);}};
+    visible.onchange=()=>{
+      if (crewWrites) { visible.checked = !member.hidden; return; }
+      member.hidden = !visible.checked;
+      void saveCrew();
+    };
     label.append(visible,document.createTextNode('Show'));
     const select=document.createElement('select');select.setAttribute('aria-label','Connect '+member.name+' to Crew member');select.append(new Option('Connect duplicate to…',''));
     const matches=findCrewAliasMatch(member);
@@ -239,19 +328,25 @@ function renderCrewManager() {
     }
     row.append(name,detail,tools);list.append(row);
   }
-  for(const [index,suggestion] of suggestedCrew.entries()) {
+  for(const [index,suggestion] of (selected ? [] : suggestedCrew).entries()) {
     if(![suggestion.name,suggestion.context].join(' ').toLowerCase().includes(query))continue;
     const row=document.createElement('div');row.className='manager-row';
     const name=document.createElement('div');name.className='manager-detail';name.textContent='Needs review: '+suggestion.name;
     row.append(name,libraryButton('✓','Review '+suggestion.name,()=>approveSuggested(index)),libraryButton('×','Dismiss '+suggestion.name,()=>dismissSuggested(index)));list.append(row);
   }
+  if (!list.childElementCount) {
+    const empty = document.createElement('p');
+    empty.className = 'manager-detail';
+    empty.textContent = 'No Crew members match.';
+    list.append(empty);
+  }
 }
 function connectCrewMembers(sourceIndex,targetIndex) {
+  if (crewWrites) return;
   const source=crewMembers[sourceIndex];const target=crewMembers[targetIndex];if(!source || !target || source===target)return;
-  if(!confirm(`Connect ${source.name} to ${target.name} as the same person? Aliases, notes and observations will be preserved. Original transcripts stay unchanged.`))return;
-  const previous=crewMembers;
+  if(!confirm(`Connect ${source.name} to ${target.name} as the same person? The combined card will keep their aliases, notes, and links.`))return;
   crewMembers=crewMembers.map((member,index)=>index===targetIndex?LakeOrganization.mergeCrew(target,source):member).filter((_,index)=>index!==sourceIndex);
-  try {saveCrew();renderCrew();}catch(error){crewMembers=previous;showToast('Crew connection could not be saved.');console.warn(error);}
+  void saveCrew();
 }
 
 function applyDockSplit(value,save=false) {

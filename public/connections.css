@@ -30,6 +30,8 @@ form > button { justify-self: start; }
 .check input { width: 1.1rem; height: 1.1rem; }
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: .7rem; }
 .cards > article { margin: 0; }
+.connection-focus { scroll-margin-top: 1rem; }
+.connection-focus:focus { outline: 2px solid var(--accent); outline-offset: 3px; }
 .actions { display: flex; flex-wrap: wrap; gap: .55rem; margin: .55rem 0; }
 .actions > input { flex: 1 1 240px; }
 .muted { color: var(--muted); }

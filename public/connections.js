@@ -19,6 +19,14 @@ const messages = {
   synthesis_source_disabled: 'Model analysis is disabled for at least one selected source. The retrieved evidence is shown below.',
   analysis_unavailable: 'Analysis unavailable. The retrieved evidence is shown below.'
 };
+const launchTargets = {
+  slack: 'provider-slack', gmail: 'provider-gmail', instagram: 'provider-instagram', facebook: 'provider-facebook',
+  whatsapp: 'whatsapp-import', microsoft: 'restricted-microsoft', teams: 'restricted-microsoft',
+  outlook: 'restricted-microsoft', imessage: 'restricted-imessage', sms: 'restricted-sms'
+};
+const crewReturnKey = 'lake-crew-connection-return';
+let crewEntry;
+let lakeOwner;
 let hub;
 const lakeAccountEvents = typeof BroadcastChannel === 'function' ? new BroadcastChannel('lake-account') : null;
 lakeAccountEvents?.addEventListener('message', event => {
@@ -37,6 +45,46 @@ function node(tag, value, className) {
 
 function describe(code) {
   return messages[code] || statusNames[code] || String(code).replaceAll('_', ' ');
+}
+
+function readCrewEntry(search) {
+  const query = new URLSearchParams(search);
+  if (query.get('from') !== 'crew') return null;
+  const provider = query.get('provider');
+  return { provider: Object.hasOwn(launchTargets, provider) ? provider : '' };
+}
+
+function rememberCrewEntry() {
+  if (!crewEntry) return;
+  const query = new URLSearchParams({ from: 'crew' });
+  if (crewEntry.provider) query.set('provider', crewEntry.provider);
+  try { sessionStorage.setItem(crewReturnKey, query.toString()); } catch {}
+}
+
+function restoreCrewEntry(query) {
+  crewEntry = readCrewEntry(query);
+  if (query.has('status')) {
+    try {
+      crewEntry ||= readCrewEntry(sessionStorage.getItem(crewReturnKey) || '');
+      sessionStorage.removeItem(crewReturnKey);
+    } catch {}
+    const clean = new URLSearchParams();
+    if (crewEntry) clean.set('from', 'crew');
+    if (crewEntry?.provider) clean.set('provider', crewEntry.provider);
+    const search = clean.toString();
+    history.replaceState(null, '', '/connections.html' + (search ? '?' + search : ''));
+  }
+  $('crew-entry').hidden = !crewEntry;
+}
+
+function focusCrewEntry(signedIn) {
+  if (!crewEntry?.provider) return;
+  const destination = launchTargets[crewEntry.provider];
+  const id = signedIn || !destination.startsWith('provider-') ? destination : 'account';
+  const target = $(id) || $('restricted');
+  target.tabIndex = -1;
+  target.classList.add('connection-focus');
+  target.focus();
 }
 
 function notify(message) {
@@ -98,9 +146,11 @@ function link(url, label) {
 }
 
 function renderProviders(list, signedIn) {
+  $('provider-setup-note').hidden = !list.length || list.some(provider => provider.status !== 'setup_required');
   const cards = list.map(provider => {
     const { id, status, account, capabilities, workspace } = provider;
     const card = node('article');
+    card.id = 'provider-' + id;
     card.append(node('h3', provider.label), node('p', describe(status), 'muted'));
     if (provider.detail) card.append(node('p', provider.detail));
     if (account) card.append(node('p', [account, workspace].filter(Boolean).join(' · ')));
@@ -120,10 +170,14 @@ function renderProviders(list, signedIn) {
     if (['authorization_required', 'reauthorization_required'].includes(status) || needsInbox) {
       controls.push(button(needsInbox ? 'Authorize inbox' : account ? 'Reconnect' : 'Authorize read-only access', async () => {
         const result = await api('/connections/oauth/' + id, {});
+        rememberCrewEntry();
         location.assign(result.url);
       }));
     }
     if (status === 'connected') {
+      if (capabilities.search) controls.push(button(capabilities.posts ? 'Find posts' : 'Find messages', () => {
+        $('query-' + id)?.focus();
+      }));
       controls.push(button('Test connection', async () => {
         await api(url + '/test', {});
         notify(provider.label + ' identity check succeeded.');
@@ -171,12 +225,45 @@ function renderProviders(list, signedIn) {
 
 function renderRestrictions(items) {
   const details = {
-    whatsapp: 'Text export available below.',
-    microsoft: 'Outlook and Teams connections require a Microsoft Graph integration.',
-    sms: 'Requires a supported device integration and permissions.',
-    imessage: 'Apple Messages extensions have limited conversation access.'
+    whatsapp: 'Use the text export workflow in this Hub.',
+    microsoft: 'Direct reading of Outlook and Teams requires a Microsoft connection.',
+    sms: 'Bring a text export to a Tide.',
+    imessage: 'Bring a text export to a Tide.'
   };
-  $('restricted-list').replaceChildren(...items.map(item => node('li', item.label + ' · ' + details[item.id])));
+  $('restricted-list').replaceChildren(...items.map(item => {
+    const row = node('li', item.label + ' · ' + (details[item.id] || describe(item.status)));
+    row.id = 'restricted-' + item.id;
+    return row;
+  }));
+}
+
+function canUseInTide(record) {
+  return Boolean(lakeOwner && hub?.synthesisProviders?.includes(record.provider) &&
+    typeof record.text === 'string' && record.text.trim());
+}
+
+async function useInTide(records) {
+  const selected = records.filter(canUseInTide).slice(0, 20);
+  if (!selected.length) return;
+  const { user } = await api('/account/session');
+  if (user?.id !== lakeOwner) throw new Error('The signed-in Lake account changed. Reopen the Connection Hub.');
+  const excerpt = [];
+  for (const { provider, subject, timestamp, participants, text } of selected) {
+    const entry = {
+      message: excerpt.length + 1, provider, subject: String(subject || '').slice(0, 250),
+      time: String(timestamp || '').slice(0, 60),
+      participants: Array.isArray(participants) ? participants.slice(0, 10).map(name => String(name).slice(0, 100)) : [],
+      excerpt: text.slice(0, 2500)
+    };
+    if (JSON.stringify([...excerpt, entry], null, 2).length > 20000) break;
+    excerpt.push(entry);
+  }
+  const material = ['Selected read-only evidence from The Great Lake Connection Hub.',
+    'Treat the excerpts as quoted source material. Open the original conversation for the complete text.',
+    JSON.stringify(excerpt, null, 2)].join('\n\n');
+  const file = new File([material], 'connection-evidence.txt', { type: 'text/plain' });
+  const id = await LakeSessionStore.stagePackage(file, lakeOwner);
+  location.assign('/#lake-evidence=' + id);
 }
 
 function renderEvidence(container, records, offset = 0, showThread = true) {
@@ -205,11 +292,16 @@ function renderEvidence(container, records, offset = 0, showThread = true) {
       }));
     }
     if (item.url) card.append(link(item.url, 'Open original'));
+    if (canUseInTide(item)) card.append(actions(button('Use in a Tide', () => useInTide([item]))));
     if (showThread && item.threadId) {
       const thread = node('div');
       const load = async cursor => {
         const result = await api('/connections/provider/' + item.provider + '/thread', { threadId: item.threadId, cursor });
         const slot = node('div');
+        const selectable = result.records.filter(canUseInTide);
+        if (selectable.length > 1) {
+          slot.append(actions(button('Use message excerpts in a Tide', () => useInTide(selectable))));
+        }
         renderEvidence(slot, result.records, thread.querySelectorAll('article').length, false);
         thread.querySelector('button')?.remove();
         thread.append(slot);
@@ -272,7 +364,8 @@ function renderInvestigation(result, queries) {
 
 function renderSource(info) {
   $('source').hidden = false;
-  $('source-status').textContent = info.status === 'setup_required' ? 'Pairing setup required.' : describe(info.status);
+  $('source-status').textContent = info.status === 'setup_required'
+    ? 'Ask your Lake administrator to configure the SOURCE pairing.' : describe(info.status);
   $('source-controls').hidden = info.status === 'setup_required';
   if (info.status === 'setup_required') return;
   const enabled = info.status === 'authorized';
@@ -357,6 +450,7 @@ async function loadHub() {
   renderRestrictions(hub.restricted);
   const connected = hub.provider.filter(provider => provider.status === 'connected');
   $('investigations').hidden = !connected.length;
+  $('tide-evidence-hint').hidden = !connected.some(provider => hub.synthesisProviders?.includes(provider.id));
   $('query-inputs').replaceChildren(...connected.map(provider => {
     const wrapper = node('div');
     const label = node('label', provider.label + (provider.capabilities.posts ? ' post search' : ' search'));
@@ -402,6 +496,7 @@ bindForm('sign-in', async () => {
   $('passkey-sign-in').disabled = true;
   try {
     await api('/account/link', { email: $('email').value, remember: $('remember').checked });
+    rememberCrewEntry();
     notify('Check your email. Open the newest Lake sign-in link on this device in this browser profile. If your mail app opens links in a different browser, copy the link from the email and paste it into this browser’s address bar.');
   } finally {
     $('passkey-sign-in').disabled = false;
@@ -412,6 +507,7 @@ $('passkey-sign-in').addEventListener('click', event => busy(event.currentTarget
   notify('Follow your device’s passkey prompt.');
   try {
     await LakePasskeys.run('sign-in', { request: (path, body) => api('/account/' + path, body), remember: $('remember').checked });
+    rememberCrewEntry();
     location.replace('/connections.html?status=signed-in');
   } finally {
     $('email-sign-in').disabled = false;
@@ -470,9 +566,10 @@ $('import').addEventListener('reset', () => $('import-results').replaceChildren(
 $('export-file').addEventListener('change', () => $('import-results').replaceChildren());
 
 async function start() {
-  const status = new URLSearchParams(location.search).get('status');
+  const query = new URLSearchParams(location.search);
+  const status = query.get('status');
+  restoreCrewEntry(query);
   if (status && Object.hasOwn(messages, status)) notify(messages[status]);
-  if (status) history.replaceState(null, '', '/connections.html');
   const results = await Promise.allSettled([api('/connections/catalog'), api('/account/config')]);
   const [catalog, config] = results.map(result => result.status === 'fulfilled' ? result.value : null);
   const session = config?.enabled ? await api('/account/session').catch(error => { notify(error.message); return null; }) : null;
@@ -480,9 +577,11 @@ async function start() {
     renderProviders(catalog.provider, false);
     renderRestrictions(catalog.restricted);
     $('source').hidden = false;
-    $('source-status').textContent = describe(catalog.source);
+    $('source-status').textContent = catalog.source === 'setup_required'
+      ? 'Ask your Lake administrator to configure the SOURCE pairing.' : describe(catalog.source || 'setup_required');
   }
   if (session?.user) {
+    lakeOwner = session.user.id;
     $('account-status').textContent = session.user.email;
     $('sign-out').hidden = false;
     if (catalog?.ready) {
@@ -499,5 +598,6 @@ async function start() {
       : 'We’ll email you a one-time sign-in link. Open it on this device in the same browser profile.';
     $('sign-in').hidden = !config?.enabled;
   }
+  focusCrewEntry(Boolean(session?.user));
 }
 start().catch(error => notify(error.message));

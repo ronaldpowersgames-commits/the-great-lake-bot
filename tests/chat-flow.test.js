@@ -17,6 +17,7 @@ function browserContext() {
     LakeTranscriptReview: require('../public/transcript-review'),
     LakeMeetingMemory: require('../public/meeting-memory'),
     LakeMemoryAnchors: require('../public/memory-anchors'),
+    LakeCrewRelationships: require('../public/crew-relationships'),
     LakeOrganization: require('../public/organization'),
     LakeAdaptiveSuggestions: require('../public/adaptive-suggestions'),
     window: {addEventListener() {}},
@@ -773,6 +774,30 @@ test('Ice Breaker preserves typed context and reviewed Crew memory for guided qu
   assert.match(requests.at(-1).messages[0].content, /HELP NOW, DEEPEN NATURALLY/);
   assert.match(requests.at(-1).messages[0].content, /do not switch into a question-only interview/);
   assert.match(requests.at(-1).messages[0].content, /stop probing and deliver/);
+});
+
+test('Crew group requests send saved relationship context without disclosing contact details', async () => {
+  const context = browserContext();
+  context.document.getElementById('lakeInput').value = 'Tell me about the Weekend Crew';
+  vm.runInContext(`crewMembers = [
+    {id:'one', name:'Tipony', groups:['Weekend Crew'], relationships:[{memberId:'two',label:'Brother',reverseLabel:'Sibling'}],
+      profileLinks:[{type:'gmail',value:'private@example.test'}]},
+    {id:'two', name:'Devin'}
+  ];`, context);
+  await vm.runInContext('sendWave()', context);
+  const posted = context.sent.get('crew');
+  assert.deepEqual(JSON.parse(posted).map(person => person.name), ['Tipony']);
+  assert.match(posted, /"groups":\["Weekend Crew"\]/);
+  assert.match(posted, /"relationships":\[\{"name":"Devin","label":"Brother"\}\]/);
+  assert.doesNotMatch(posted, /private@example.test|profileLinks/);
+  const { requests, handler } = routeContext();
+  await handler({ body: { message:'Tell me about the Weekend Crew', crew:posted }, files:[] }, {
+    json() {}, status() { return this; }
+  });
+  const prompt = requests.at(-1).messages[0].content;
+  assert.match(prompt, /"groups":\["Weekend Crew"\]/);
+  assert.match(prompt, /"name":"Devin","codename":"","label":"Brother"/);
+  assert.doesNotMatch(prompt, /private@example.test/);
 });
 
 test('chat reads every attachment and includes the user Crew aliases', async () => {

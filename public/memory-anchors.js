@@ -1,4 +1,5 @@
 (function (root) {
+  const crewRelationships = typeof module !== 'undefined' && module.exports ? require('./crew-relationships') : root.LakeCrewRelationships;
   const legacyKeys = { captain: 'learnedProfile', crew: 'crew' };
   const fields = { captain: 'key', crew: 'id' };
   const normalize = value => String(value || '').normalize('NFKC').trim().toLowerCase();
@@ -116,28 +117,38 @@
 
   function crewUpdate(current, members) {
     const previous = new Map(current.records.map(member => [member.id, member]));
-    const records = members.map(member => {
-      const old = previous.get(member.id);
-      const next = { ...member, id: member.id || root.crypto.randomUUID() };
+    const withIds = members.map(member => ({ ...member, id: member.id || root.crypto.randomUUID() }));
+    const active = new Set(withIds.map(member => member.id));
+    const removed = current.records.filter(member => !active.has(member.id));
+    const deleted = [...current.deleted, ...removed.flatMap(member =>
+      [member.id, ...[member.name, member.codename, ...String(member.nickname || '').split(/[,;/|]/)]
+        .filter(Boolean).map(crewNameKey)])];
+    const replacements = crewRelationships.replacementsFor(withIds, deleted);
+    const records = crewRelationships.remapRelationships(withIds, replacements).map(next => {
+      const old = previous.get(next.id);
       if (!old) return next;
       const { updatedAt: priorDate, ...before } = versionOf(old);
       const { updatedAt: nextDate, ...after } = versionOf(next);
       if (JSON.stringify(before) === JSON.stringify(after)) return old;
       return { ...next, updatedAt: new Date().toISOString(), revisions: [...(old.revisions || []), versionOf(old)] };
     });
-    const active = new Set(records.map(member => member.id));
-    const removed = current.records.filter(member => !active.has(member.id));
-    return { records, deleted: [...current.deleted, ...removed.flatMap(member =>
-      [member.id, ...[member.name, member.codename, ...String(member.nickname || '').split(/[,;/|]/)]
-        .filter(Boolean).map(crewNameKey)])] };
+    return { records, deleted };
   }
 
   function relevantCrew(records, question) {
     const words = value => normalize(value).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
     const query = ' ' + words(question) + ' ';
-    const mentioned = member => [member.name, member.codename, ...String(member.nickname || '').split(/[,;/|]/)]
-      .some(alias => words(alias).length >= 2 && query.includes(' ' + words(alias) + ' '));
-    return records.filter(member => !member.isSelf && mentioned(member)).slice(0, 12);
+    const mentioned = (value, minimum) => {
+      const text = words(value);
+      return text.length >= minimum && query.includes(' ' + text + ' ');
+    };
+    const others = records.filter(member => !member.isSelf);
+    const matches = new Set(others.filter(member => [member.name, member.codename, ...String(member.nickname || '').split(/[,;/|]/)]
+      .some(alias => mentioned(alias, 2))));
+    for (const group of crewRelationships.listGroups(others)) {
+      if (mentioned(group, 3)) for (const member of crewRelationships.groupMembers(others, group)) matches.add(member);
+    }
+    return [...matches].slice(0, 12);
   }
 
   function merge(kind, current, backup) {
@@ -150,7 +161,7 @@
       known.add(record[id]);
       records.push(record);
     }
-    const consolidated=[];
+    const consolidated=new Map();
     if (kind==='crew' && Array.isArray(backup.reconciliations)) {
       const organization=typeof module!=='undefined' && module.exports ? require('./organization') : root.LakeOrganization;
       // Apply explicit, evidenced ID matches from a unified backup. Names alone never select a record.
@@ -168,7 +179,7 @@
           records[targetIndex]=organization.consolidateCrew(records[targetIndex],records[sourceIndex]);
           records.splice(sourceIndex,1);
         }
-        consolidated.push(entry.remove);
+        consolidated.set(entry.remove,entry.keep);
       }
       const self=backup.records.find(record=>record.isSelf===true);
       const target=records.findIndex(record=>record.id===self?.id);
@@ -178,13 +189,16 @@
           aliases.includes(normalize(record.name)) && Object.keys(record).every(key=>['id','name','isSelf','updatedAt'].includes(key)));
         if(placeholder>=0){
           records[target]=organization.consolidateCrew(records[target],records[placeholder]);
-          consolidated.push(records[placeholder].id);
+          consolidated.set(records[placeholder].id, records[target].id);
           records.splice(placeholder,1);
         }
       }
     }
-    return { records, deleted: [...new Set([...current.deleted, ...backup.deleted,...consolidated])]
-      .filter(idValue => !records.some(record => record[id] === idValue)) };
+    const deleted = [...new Set([...current.deleted, ...backup.deleted, ...consolidated.keys()])]
+      .filter(idValue => !records.some(record => record[id] === idValue));
+    if (kind !== 'crew') return { records, deleted };
+    const replacements = new Map([...crewRelationships.replacementsFor(records, deleted), ...consolidated]);
+    return { records: crewRelationships.remapRelationships(records, replacements), deleted };
   }
 
   const api = { create, validate, captainUpdate, crewUpdate, relevantCrew, crewNameKey, merge };

@@ -44,11 +44,12 @@ const JSZip = require('jszip');
     }));
     const record = { subject: 'Supplier', provider: 'gmail', participants: ['Sam'], timestamp: '2025-06-01T00:00:00.000Z',
       text: '<script>throw new Error("executed")</script> Sent last week.', threadId: 'test', url: 'https://mail.google.com/mail/' };
+    const excluded = { ...record, subject: 'Unapproved source', provider: 'instagram', text: 'Preview only', threadId: null };
     await page.route('**/connections/investigate', route => {
       const input = route.request().postDataJSON();
       assert.equal(input.analyze, false);
       assert.equal(input.queries[0].query, 'supplier');
-      return route.fulfill({ json: { records: [record], coverage: [{ provider: 'gmail', pages: 2, more: true, cursor: 'third' }] } });
+      return route.fulfill({ json: { records: [record, excluded], coverage: [{ provider: 'gmail', pages: 2, more: true, cursor: 'third' }] } });
     });
     await page.route('**/connections/provider/gmail/search', route => {
       assert.equal(route.request().postDataJSON().cursor, 'third');
@@ -57,17 +58,50 @@ const JSZip = require('jszip');
     await page.route('**/connections/provider/gmail/thread', route => route.fulfill({
       json: { records: [{ ...record, subject: 'Thread message', text: 'Original reply.' }], limits: [], cursor: null }
     }));
-    await page.goto(root + '/connections.html');
+    await page.goto(root + '/connections.html?from=crew&provider=gmail');
+    await page.waitForFunction(() => document.activeElement?.id === 'provider-gmail');
+    assert.equal(await page.locator('#crew-entry').isVisible(), true);
+    await page.getByRole('button', { name: 'Find messages', exact: true }).click();
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'query-gmail');
     await page.getByLabel('Question').fill('What did the supplier confirm?');
     await page.getByLabel('Gmail search').fill('supplier');
     await page.getByRole('button', { name: 'Run investigation' }).click();
     await page.getByText('Sent last week.', { exact: false }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Use in a Tide', exact: true }).count(), 1);
     await page.getByRole('button', { name: 'Read thread' }).click();
     await page.getByText('Original reply.').waitFor();
     await page.getByRole('button', { name: 'More gmail results' }).click();
     await page.getByText('Older result', { exact: false }).waitFor();
     assert.equal(await page.locator('#investigation-result script').count(), 0);
+    let chatRequests = 0;
+    await page.route('**/chat', route => {
+      chatRequests++;
+      return route.fulfill({ json: { reflection: 'The fixture should remain unsent.' } });
+    });
+    await page.locator('#investigation-result > article').filter({
+      has: page.getByRole('heading', { name: '[1] Supplier', exact: true })
+    }).getByRole('button', { name: 'Use in a Tide', exact: true }).first().click();
+    await page.locator('#filesPreviewContainer .file-preview-chip').getByText('connection-evidence.txt', { exact: true }).waitFor();
+    const staged = await page.evaluate(async () => ({
+      owner: verifiedLakeAccount, history: chatHistory.length, hash: location.hash, excerpt: await selectedFiles[0].text()
+    }));
+    assert.equal(staged.owner, 'lake-account-id');
+    assert.equal(staged.history, 0);
+    assert.equal(staged.hash, '');
+    assert.match(staged.excerpt, /Sent last week/);
+    assert.doesNotMatch(staged.excerpt, /Original reply|Preview only/);
+    assert.equal(chatRequests, 0);
+    const ownership = await page.evaluate(async () => {
+      const file = new File(['Synthetic private excerpt'], 'connection-evidence.txt', { type: 'text/plain' });
+      const id = await LakeSessionStore.stagePackage(file, verifiedLakeAccount);
+      const other = await LakeSessionStore.takePackage(id, 'different-account');
+      const unbound = await LakeSessionStore.takePackage(id);
+      const own = await LakeSessionStore.takePackage(id, verifiedLakeAccount);
+      return [Boolean(other), Boolean(unbound), await own.text()];
+    });
+    assert.deepEqual(ownership, [false, false, 'Synthetic private excerpt']);
     assert.deepEqual(errors, []);
+    await page.goto(root + '/connections.html');
     await page.addInitScript(() => {
       if (!localStorage.getItem('lakeUser')) localStorage.setItem('lakeUser', JSON.stringify({
         name: 'Test owner', email: 'verified@example.com', responseLanguage: 'auto'

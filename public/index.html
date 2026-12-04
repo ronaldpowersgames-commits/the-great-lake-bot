@@ -9,6 +9,7 @@
 <meta name="theme-color" content="#0a1628">
 <meta name="description" content="The Great Lake — Leadership Clarity Engine">
 <link rel="manifest" href="/manifest.json">
+<link rel="stylesheet" href="/crew-connections.css">
 <title>The Great Lake</title>
 <style>
 /* ── RESET ── */
@@ -1975,6 +1976,7 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
       <div class="depths-profile-name" id="depthsProfileName">Guest</div>
       <div class="depths-profile-hint">Tap to upload your own photo</div>
     </div>
+    <button type="button" class="depths-option crew-own-profile" onclick="editMyCrewProfile()">Edit my Crew profile</button>
     <details class="depths-section">
       <summary>Choose a Lake avatar</summary>
       <p class="mode-continuity">Pick a Lake avatar or upload a photo that feels like you.</p>
@@ -2095,7 +2097,11 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
     </div>
     </div>
     <div id="crewManagerView" hidden>
-      <div class="crew-modal-field"><label for="crewManagerSearch">Crew</label><input id="crewManagerSearch" type="search" placeholder="Search names, aliases, roles…" oninput="renderCrewManager()"></div>
+      <div class="crew-modal-field"><label for="crewManagerSearch">Search Crew</label><input id="crewManagerSearch" type="search" placeholder="Name, alias, role, or group" oninput="renderCrewManager()"></div>
+      <div class="crew-modal-field" id="crewManagerGroupField" hidden>
+        <label for="crewManagerGroup">Group</label>
+        <select id="crewManagerGroup" onchange="renderCrewManager()"><option value="">All Crew</option></select>
+      </div>
       <button class="depths-option backup-export" onclick="openCrewModal('add')">＋ Add Crew Member</button>
       <label class="crew-sort">Order <select aria-label="Crew manager order" data-crew-sort onchange="setCrewSort(this.value)">
         <option value="relevance">Relevance</option><option value="alphabetical">Alphabetical</option><option value="recency">Recency</option><option value="custom">Custom</option>
@@ -2115,6 +2121,7 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
     <div class="crew-editor-help" id="crewEditorHelp" hidden>
       <p>Aliases help the Lake recognize the same person across Tides. A codename is an optional display name that the Lake also recognizes as an alias. It doesn’t anonymize shared chats.</p>
       <p>Write or edit your own context anywhere in Your notes. As the Lake learns, its observations appear below. Use Remove beside an observation, then Save. Link entries only when they refer to the same person.</p>
+      <p>Add people to as many groups as they belong to. Use Relationships for ties such as sibling, teammate, or manager. Save handles, links, and contact details under Profiles &amp; contact.</p>
       <button type="button" class="crew-modal-cancel" onclick="askAboutCrewEditor()">🌊 Ask the Lake about Crew</button>
     </div>
     <div class="crew-modal-field"><label for="crewModalName">Real name</label><input type="text" id="crewModalName" placeholder="How you know them..." oninput="previewCrewEditorAvatar()"></div>
@@ -2126,6 +2133,36 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
       <button type="button" class="crew-modal-cancel" id="crewUseCodename" hidden onclick="useCrewCodenameSuggestion()"></button>
     </div>
     <div class="crew-editor-note" id="crewReviewInfo" hidden></div>
+    <details class="crew-modal-preferences" id="crewRelationshipsPanel">
+      <summary>Groups &amp; relationships</summary>
+      <div class="crew-modal-preferences-body crew-connection-fields">
+        <div class="crew-modal-field">
+          <label for="crewGroupInput">Groups</label>
+          <div id="crewEditorGroups" class="crew-labels"></div>
+          <div class="crew-connection-input">
+            <input type="text" id="crewGroupInput" list="crewGroupSuggestions" placeholder="Choose or name a group" maxlength="80">
+            <datalist id="crewGroupSuggestions"></datalist>
+            <button type="button" class="crew-modal-cancel" id="crewAddGroup">Add group</button>
+          </div>
+        </div>
+        <div class="crew-modal-field" role="group" aria-labelledby="crewRelationshipHeading">
+          <div class="crew-field-title" id="crewRelationshipHeading">Relationships</div>
+          <div id="crewRelationshipRows"></div>
+          <button type="button" class="crew-modal-cancel" id="crewAddRelationship">Add relationship</button>
+        </div>
+      </div>
+    </details>
+    <details class="crew-modal-preferences" id="crewProfilesPanel">
+      <summary>Profiles &amp; contact</summary>
+      <div class="crew-modal-preferences-body crew-connection-fields crew-modal-field">
+        <div id="crewProfileLinksEditor"></div>
+        <button type="button" class="crew-modal-cancel" id="crewAddProfileLink">Add profile or contact</button>
+        <div class="crew-my-connections" id="crewEditorMyConnections" hidden>
+          <p class="crew-editor-note">Grant read access to supported accounts in Connection Hub.</p>
+          <a class="crew-subtle-action" href="/connections.html?from=crew" target="_blank" rel="noopener noreferrer">Connect my accounts</a>
+        </div>
+      </div>
+    </details>
     <div class="crew-modal-field"><label for="crewModalContext">📝 Your notes</label><textarea id="crewModalContext" placeholder="Add anything you want the Lake to know about this person."></textarea>
       <p class="crew-editor-note">Add or edit notes anywhere in this box.</p>
     </div>
@@ -2626,14 +2663,16 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
 
 <script src="/guided-modes.js"></script>
 <script src="/mirror-mode.js"></script>
-<script src="/session-store.js?crew-storage=2"></script>
+<script src="/session-store.js?crew-storage=3"></script>
 <script src="/lake-sync.js?crew-storage=2"></script>
 <script src="/lake-passkeys.js"></script>
 <script src="/snapshot-context.js"></script>
 <script src="/full-backup.js"></script>
-<script src="/memory-anchors.js"></script>
+<script src="/crew-profile-links.js"></script>
+<script src="/crew-relationships.js"></script>
+<script src="/memory-anchors.js?crew-connections=1"></script>
 <script src="/meeting-memory.js"></script>
-<script src="/organization.js"></script>
+<script src="/organization.js?crew-connections=1"></script>
 <script src="/prompt-types.js"></script>
 <script src="/vendor/jszip.min.js"></script>
 <script src="/transcript-splitter.js"></script>
@@ -2677,6 +2716,7 @@ let suggestedCrew     = [];
 // ============================================
 const legacyShareId = new URLSearchParams(window.location.search).get('share');
 let stagedLakePackageId = /^#lake-package=([0-9a-f-]{36})$/i.exec(location.hash)?.[1];
+let stagedLakeEvidenceId = /^#lake-evidence=([0-9a-f-]{36})$/i.exec(location.hash)?.[1];
 if (legacyShareId) window.location.replace('/shared.html?id=' + encodeURIComponent(legacyShareId));
 
 // ============================================
@@ -3787,7 +3827,7 @@ document.getElementById('lakeAccountLogin').addEventListener('submit', async eve
     await lakeAccountRequest('link', {
       email: document.getElementById('loginEmail').value,
       remember: document.getElementById('loginRemember').checked,
-      surface: 'launch', packageId: stagedLakePackageId
+      surface: 'launch', packageId: stagedLakePackageId, evidenceId: stagedLakeEvidenceId
     });
     setLakeLoginStatus('Check your email. Open the newest Lake sign-in link on this device in this browser profile. If your mail app opens links in a different browser, copy the link from the email and paste it into this browser’s address bar.');
   } catch (error) {
@@ -3867,7 +3907,8 @@ async function restoreLakeAccount() {
     const signInHint = lakePasskeysAvailable
       ? 'Use a saved passkey or request a one-time email link to open in this browser.'
       : 'We’ll email you a one-time sign-in link. Open it on this device in the same browser profile.';
-    setLakeLoginStatus(Object.hasOwn(messages, status) ? messages[status] : signInHint);
+    setLakeLoginStatus(Object.hasOwn(messages, status) ? messages[status] :
+      stagedLakeEvidenceId ? 'Sign in to the same Lake account to open the message you selected in Connection Hub.' : signInHint);
     document.getElementById('lakeAccountLogin').hidden = false;
     resume.hidden = !local;
   } catch {
@@ -3900,6 +3941,10 @@ async function enterLake() {
   else await ensureLakeSelf();
   loadSuggestedCrew();
   if (stagedLakePackageId) await reviewStagedLakePackage();
+  if (stagedLakeEvidenceId) {
+    if (verifiedLakeAccount) await openStagedLakeEvidence();
+    else showToast('Sign in to the same Lake account to open the selected message.');
+  }
   if (deferredInstallPrompt) showInstallBanner();
   setTimeout(() => {
     if(window.innerWidth>768 && !crewEditor.classList.contains('show'))document.getElementById('lakeInput').focus();
@@ -4588,17 +4633,153 @@ let crewEditorBaseline;
 let crewEditorReturnFocus;
 let crewEditorPicture;
 let crewPhotoRequest;
+let crewEditorGroups = [];
+let originalCrewConnections;
 const crewRemovedNotes = new Set();
 const crewEditor = document.getElementById('crewModalOverlay');
+const crewLinkEditor = LakeCrewProfileLinks.createEditor(document.getElementById('crewProfileLinksEditor'), {
+  onChange: () => { crewEditorDirty = true; }
+});
+const crewGroupInput = document.getElementById('crewGroupInput');
+const crewRelationshipRows = document.getElementById('crewRelationshipRows');
 crewEditor.addEventListener('input',()=>{crewEditorDirty=true;});
 crewEditor.addEventListener('keydown',event=>{
   if(event.key!=='Tab')return;
-  const controls=[...crewEditor.querySelectorAll('input,select,textarea,button,summary')].filter(el=>!el.disabled && el.getClientRects().length);
+  const controls=[...crewEditor.querySelectorAll('input,select,textarea,button,summary,a[href]')].filter(el=>!el.disabled && el.getClientRects().length);
   const first=controls[0];
   const last=controls.at(-1);
   if(event.shiftKey && document.activeElement===first){event.preventDefault();last.focus();}
   if(!event.shiftKey && document.activeElement===last){event.preventDefault();first.focus();}
 });
+document.getElementById('crewAddProfileLink').onclick = () => crewLinkEditor.add();
+document.getElementById('crewAddGroup').onclick = addCrewGroup;
+crewGroupInput.addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.isComposing) {
+    event.preventDefault();
+    addCrewGroup();
+  }
+});
+document.getElementById('crewAddRelationship').onclick = () => {
+  addCrewRelationshipRow().querySelector('select').focus();
+  crewEditorDirty = true;
+};
+
+function editMyCrewProfile() {
+  const index = crewMembers.findIndex(member => member.isSelf);
+  if (index >= 0) openCrewModal('edit', index);
+  else openCrewModal('add', -1, { name: currentUser?.name || '', isSelf: true });
+}
+
+function renderCrewEditorGroups() {
+  const list = document.getElementById('crewEditorGroups');
+  const options = document.getElementById('crewGroupSuggestions');
+  list.replaceChildren();
+  options.replaceChildren();
+  const membership = new Set(crewEditorGroups.map(LakeCrewRelationships.groupKey));
+  for (const name of LakeCrewRelationships.listGroups(crewMembers)) {
+    if (!membership.has(LakeCrewRelationships.groupKey(name))) options.append(new Option(name, name));
+  }
+  for (const name of crewEditorGroups) {
+    const chip = document.createElement('span');
+    chip.className = 'crew-label-chip';
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = '×';
+    remove.setAttribute('aria-label', 'Remove from group ' + name);
+    remove.onclick = () => {
+      crewEditorGroups = crewEditorGroups.filter(group => group !== name);
+      crewEditorDirty = true;
+      renderCrewEditorGroups();
+      crewGroupInput.focus();
+    };
+    chip.append(name, remove);
+    list.append(chip);
+  }
+}
+
+function readCrewGroups() {
+  const name = crewGroupInput.value.trim();
+  const existing = LakeCrewRelationships.listGroups(crewMembers).find(group =>
+    LakeCrewRelationships.groupKey(group) === LakeCrewRelationships.groupKey(name));
+  return LakeCrewRelationships.normalizeGroups([...crewEditorGroups, existing || name]);
+}
+
+function addCrewGroup() {
+  if (crewGroupInput.value.trim()) {
+    crewEditorGroups = readCrewGroups();
+    crewGroupInput.value = '';
+    crewEditorDirty = true;
+    renderCrewEditorGroups();
+  }
+  crewGroupInput.focus();
+}
+
+function addCrewRelationshipRow(relationship) {
+  const row = document.createElement('div');
+  row.className = 'crew-relationship-row';
+  const select = document.createElement('select');
+  select.setAttribute('aria-label', 'Related Crew member');
+  select.append(new Option('Choose a Crew member', ''));
+  for (const [, person] of orderedCrewEntries('alphabetical')) {
+    if (person.id === crewEditorSource.id || !person.id) continue;
+    const description = [person.name, person.codename || person.nickname].filter(Boolean).join(' · ');
+    select.add(new Option(description, person.id));
+  }
+  select.value = relationship?.memberId || '';
+  const label = document.createElement('input');
+  label.placeholder = 'On this card, e.g. Sibling';
+  label.setAttribute('aria-label', 'Relationship on this card');
+  label.maxLength = 100;
+  label.value = relationship?.label || '';
+  const reverse = document.createElement('input');
+  reverse.placeholder = 'On their card (optional)';
+  reverse.setAttribute('aria-label', 'Relationship on their card (optional)');
+  reverse.maxLength = 100;
+  reverse.value = relationship?.reverseLabel || '';
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'crew-modal-cancel';
+  remove.textContent = 'Remove';
+  remove.setAttribute('aria-label', 'Remove relationship');
+  remove.onclick = () => {
+    row.remove();
+    crewEditorDirty = true;
+    document.getElementById('crewAddRelationship').focus();
+  };
+  row.append(select, label, reverse, remove);
+  crewRelationshipRows.append(row);
+  return row;
+}
+
+function readCrewRelationshipRows() {
+  const rows = [];
+  for (const row of crewRelationshipRows.children) {
+    const select = row.querySelector('select');
+    const [label, reverse] = row.querySelectorAll('input');
+    if (!select.value && !label.value.trim() && !reverse.value.trim()) continue;
+    if (!select.value || !label.value.trim()) {
+      return { invalid: select.value ? label : select };
+    }
+    rows.push({ memberId: select.value, label: label.value.trim(), reverseLabel: reverse.value.trim() });
+  }
+  return { rows };
+}
+
+function resetCrewConnections(member, editing) {
+  const groups = LakeCrewRelationships.normalizeGroups(member.groups);
+  const relationships = editing ? LakeCrewRelationships.forMember(member, crewMembers) : [];
+  const profileLinks = LakeCrewProfileLinks.normalizeLinks(member.profileLinks);
+  originalCrewConnections = { groups, relationships, profileLinks };
+  crewEditorGroups = groups;
+  crewGroupInput.value = '';
+  renderCrewEditorGroups();
+  crewRelationshipRows.replaceChildren();
+  for (const relationship of relationships) addCrewRelationshipRow(relationship);
+  document.getElementById('crewAddRelationship').disabled = !crewMembers.some(person => person.id && person.id !== member.id);
+  crewLinkEditor.reset(profileLinks);
+  document.getElementById('crewRelationshipsPanel').open = false;
+  document.getElementById('crewProfilesPanel').open = false;
+}
 
 function toggleCrewEditorHelp(show=document.getElementById('crewEditorHelp').hidden){
   document.getElementById('crewEditorHelp').hidden=!show;
@@ -4617,7 +4798,7 @@ function askAboutCrewEditor(){
   if(waveInFlight){showToast('Wait for the current reply before opening a help Tide.');return;}
   if(!closeCrewModal())return;
   return startHelpTide('🌊 How does The Crew work?',
-    'Explain how The Crew editor works. Cover recognition by aliases, optional codenames, This is me, linking entries for the same person, editable notes and removable Lake observations. Explain that sourced fields may be prefilled for review and confidence is separate from notes. Invite me to ask a question. Keep the answer about using the tool.');
+    'Explain how The Crew editor works. Cover recognition by aliases, codenames, This is me, linking entries for the same person, editable notes, and removable Lake observations. Explain named overlapping groups, relationships between distinct people, and saved profiles and contacts. For my own accounts, explain that Chat access is granted separately through Connection Hub. Invite me to ask a question. Keep the answer about using the tool.');
 }
 
 function askAboutLakeHelp(){
@@ -4788,6 +4969,7 @@ function paintCrewAvatar(element, member, index) {
 
 function previewCrewEditorAvatar() {
   const member = readCrewEditor();
+  document.getElementById('crewEditorMyConnections').hidden = !member.isSelf;
   paintCrewAvatar(document.getElementById('crewAvatarPreview'), member, Math.max(0, crewModalIndex));
   document.getElementById('crewPhotoControls').hidden = member.isSelf;
   document.getElementById('crewSelfPhotoHint').hidden = !member.isSelf;
@@ -4952,6 +5134,7 @@ function openCrewModal(mode, idx = -1, prefill = '') {
     Boolean(source.organization || source.role);
   document.getElementById('crewLearnedNotes').open=false;
   renderCrewEditorNotes(source);
+  resetCrewConnections(source, mode === 'edit');
   toggleCrewEditorHelp(false);
   updateCrewCodenameSuggestion();
   crewEditorBaseline=readCrewEditor();
@@ -5019,30 +5202,50 @@ async function saveCrewFromModal() {
   if(!member.name){document.getElementById('crewModalName').focus();showToast('Enter a name before saving.');return;}
   const target=selectedCrewLink();
   if(!target && document.getElementById('crewMatchSelect').value!==''){showToast('The Crew member you selected is no longer available.');return;}
+  const profiles = crewLinkEditor.read();
+  const relationships = readCrewRelationshipRows();
+  if (profiles.invalid || relationships.invalid) {
+    const field = profiles.invalid || relationships.invalid;
+    field.closest('details').open = true;
+    field.focus();
+    showToast(profiles.invalid ? 'Enter a contact or profile that matches the selected type.' :
+      'Choose a Crew member and enter a relationship.');
+    return;
+  }
+  if (relationships.rows.some(row => !crewMembers.some(person => person.id === row.memberId))) {
+    showToast('A person in Relationships is no longer in Crew. Review the relationship before saving.');
+    return;
+  }
+  const groups = readCrewGroups();
+  const groupsChanged = JSON.stringify(groups) !== JSON.stringify(originalCrewConnections.groups);
+  const profilesChanged = JSON.stringify(profiles.links) !== JSON.stringify(originalCrewConnections.profileLinks);
+  const relationshipsChanged = JSON.stringify(relationships.rows) !== JSON.stringify(originalCrewConnections.relationships);
+  let nextCrew = crewMembers;
   member.updatedAt=new Date().toISOString();
   let savedMember;
   if (crewModalMode === 'edit' && crewModalIndex >= 0) {
     const current=crewMembers[crewModalIndex];
     const changes=Object.fromEntries(Object.entries(member).filter(([field,value])=>value!==crewEditorBaseline[field]));
     const source={...current,...changes,
+      ...(groupsChanged ? { groups } : {}),
+      ...(profilesChanged ? { profileLinks: profiles.links } : {}),
       observations:(current.observations||[]).filter(note=>!crewRemovedNotes.has(crewNoteKey(note)))};
-    if(!target){
-      crewMembers[crewModalIndex]=source;
-      savedMember=source;
-    } else {
-      const targetIndex=crewMembers.indexOf(target);
-      if(targetIndex===crewModalIndex)return;
-      if(!confirm(`Link ${source.name} into ${target.name}? The profile named ${target.name} will be kept, with both entries’ aliases, notes and evidence.`))return;
-      savedMember=LakeOrganization.mergeCrew(target,source);
-      crewMembers[targetIndex]=savedMember;
-      crewMembers.splice(crewModalIndex,1);
+    if (target && !confirm(`Link ${source.name} into ${target.name}? The profile named ${target.name} will be kept with both entries’ aliases, notes, and links.`)) return;
+    nextCrew = nextCrew.map(person => person.id === source.id ? source : person);
+    if (relationshipsChanged) nextCrew = LakeCrewRelationships.applyChanges(nextCrew, source.id, relationships.rows);
+    savedMember = nextCrew.find(person => person.id === source.id);
+    if (target) {
+      const destination = nextCrew.find(person => person.id === target.id);
+      savedMember = LakeOrganization.mergeCrew(destination, savedMember);
+      nextCrew = nextCrew.filter(person => person.id !== source.id)
+        .map(person => person.id === target.id ? savedMember : person);
     }
   } else if (crewModalMode === 'approve' && crewModalIndex >= 0) {
     const suggestion = suggestedCrew[crewModalIndex];
     if(suggestion.suggestedCodename && !member.codename)member.suggestedCodename=suggestion.suggestedCodename;
     const observations = [suggestion.observation,...(suggestion.observations || [])].filter(note=>note && !crewRemovedNotes.has(crewNoteKey(note)));
     if (target) {
-      const existing = target;
+      const existing = { ...target, observations: [...(target.observations || [])] };
       if(member.isSelf)existing.isSelf=true;
       savedMember=existing;
       const aliases = [existing.nickname, member.name !== existing.name ? member.name : '', member.nickname].filter(Boolean).join(', ');
@@ -5058,22 +5261,39 @@ async function saveCrewFromModal() {
         existing.emoji=member.emoji;
       }else if(member.emoji)existing.emoji=member.emoji;
       existing.context = [existing.context, member.context].filter(Boolean).join('\n\n');
+      if (groups.length) existing.groups = LakeCrewRelationships.normalizeGroups([
+        ...LakeCrewRelationships.normalizeGroups(target.groups), ...groups
+      ]);
+      if (profiles.links.length) existing.profileLinks = LakeCrewProfileLinks.mergeLinks(target.profileLinks, profiles.links);
       for (const observation of observations) {
         existing.observations = existing.observations || [];
         if (!existing.observations.some(item => item.sessionId === observation.sessionId && item.evidence === observation.evidence && item.note === observation.note && JSON.stringify(item.sources) === JSON.stringify(observation.sources) && JSON.stringify(item.meetingDates) === JSON.stringify(observation.meetingDates))) {
           existing.observations.push({ ...observation, reviewed: true });
         }
       }
+      nextCrew = nextCrew.map(person => person.id === existing.id ? existing : person);
+      if (relationshipsChanged) {
+        const previous = LakeCrewRelationships.forMember(existing, nextCrew);
+        nextCrew = LakeCrewRelationships.applyChanges(nextCrew, existing.id, [...previous, ...relationships.rows]);
+      }
     } else {
       if (observations.length) member.observations = observations.map(observation => ({...observation,reviewed:true}));
-      crewMembers.push(member);
       savedMember=member;
     }
   } else {
-    crewMembers.push(member);
     savedMember=member;
   }
-  if(savedMember.isSelf)crewMembers.forEach(person=>{person.isSelf=person===savedMember;});
+  if (savedMember === member) {
+    member.id = crypto.randomUUID();
+    if (groups.length) member.groups = groups;
+    if (profiles.links.length) member.profileLinks = profiles.links;
+    nextCrew = [...nextCrew, member];
+    if (relationshipsChanged) nextCrew = LakeCrewRelationships.applyChanges(nextCrew, member.id, relationships.rows);
+  }
+  crewMembers = savedMember.isSelf ? nextCrew.map(person => {
+    const isSelf = person.id === savedMember.id;
+    return Boolean(person.isSelf) === isSelf ? person : { ...person, isSelf };
+  }) : nextCrew;
   if(!await saveCrewFromEditor())return;
   if(crewModalMode==='approve'){
     const approved = suggestedCrew.indexOf(crewEditorSource);
@@ -5115,7 +5335,7 @@ function openCrewProfile(idx) {
   const member = crewMembers[idx];
   if (!member) return;
   crewCardIndex = idx;
-  crewCardReturnFocus=document.activeElement;
+  if (!document.getElementById('crewCardOverlay').classList.contains('show')) crewCardReturnFocus=document.activeElement;
   paintCrewAvatar(document.getElementById('crewCardAvatar'), member, idx);
   document.getElementById('crewCardName').textContent     = (member.isSelf ? '⭐ ' : '')+member.name;
   document.getElementById('crewCardNickname').textContent = member.nickname || '';
@@ -6215,6 +6435,26 @@ async function reviewStagedLakePackage() {
   }
 }
 
+async function openStagedLakeEvidence() {
+  const id = stagedLakeEvidenceId;
+  const owner = verifiedLakeAccount;
+  stagedLakeEvidenceId = null;
+  window.history.replaceState(null, '', location.pathname + location.search);
+  try {
+    const file = await LakeSessionStore.takePackage(id, owner);
+    if (verifiedLakeAccount !== owner) return;
+    if (!file || file.name !== 'connection-evidence.txt' || file.type !== 'text/plain' || file.size > 120 * 1024) {
+      showToast('The selected message is no longer available. Select it again in Connection Hub.');
+      return;
+    }
+    newSession();
+    await addSelectedFiles([file]);
+    showToast('Added to a new Tide. Send a Wave when you’re ready to use it.');
+  } catch {
+    showToast('Could not open the selected message. Try selecting it again in Connection Hub.');
+  }
+}
+
 async function importPortableLake(file){
   if(!file)return;
   if(/\.zip$/i.test(file.name))return restoreLakeBackup(file);
@@ -7033,13 +7273,22 @@ async function sendWave(options = {}) {
   const crewQuery=[text,...chatHistory.filter(message=>message.role==='user' && !message.mirror).slice(-2).map(message=>message.content)].join(' ');
   const relevantCrew=options.action==='tag-players' || options.action==='meeting-currents' || options.visibleText==='Tag players'
     ? crewMembers : LakeMemoryAnchors.relevantCrew(crewMembers,crewQuery);
+  const crewById = new Map(crewMembers.map(member => [member.id, member]));
   origin = {
     id: currentSessionId, history: chatHistory, key: storageKey('sessions'), mood: currentMood, responseLanguage: currentUser?.responseLanguage || 'en-US',
     tagContext:options.tagContext,
     userName: currentUser?.name || '', userAliases: currentUser?.aliases || '',
     userCrew:JSON.stringify(crewMembers.filter(member=>member.isSelf===true).slice(0,1).map(({name,nickname,codename,role})=>({name,aliases:nickname,codename,role}))),
-    crew: JSON.stringify(relevantCrew.map(({ id, name, nickname, codename, role, relationship, context, observations }) =>
-      ({ id, name, nickname, codename, role, relationship, context, observations: (observations || []).slice(-10) })))
+    crew: JSON.stringify(relevantCrew.map(member => {
+      const { id, name, nickname, codename, role, relationship, context, observations } = member;
+      const groups = LakeCrewRelationships.normalizeGroups(member.groups).slice(0, 12);
+      const relationships = LakeCrewRelationships.forMember(member, crewMembers).slice(0, 12).map(row => {
+        const person = crewById.get(row.memberId);
+        return { name: person.name, codename: person.codename, label: row.label };
+      });
+      return { id, name, nickname, codename, role, relationship, context, observations: (observations || []).slice(-10),
+        ...(groups.length ? { groups } : {}), ...(relationships.length ? { relationships } : {}) };
+    }))
   };
   if(['tsummarize','rename-tide'].includes(options.action))origin.showAdaptiveSuggestions=false;
   origin.firstResponseSuggestions=!guided && !options.mirror && !['tsummarize','rename-tide'].includes(options.action) && !options.snapshot && !origin.history.some(message=>message.role==='assistant') && !/\b(?:no follow[- ]?up|no suggestions?|just answer|one word)\b/i.test(text);
@@ -9526,7 +9775,7 @@ function setupSwipe() {
   });
 }
 </script>
-<script src="/library-ui.js"></script>
+<script src="/library-ui.js?crew-connections=1"></script>
 <script src="/audio-pronunciation.js"></script>
 <script src="/audio-export.js"></script>
 </body>

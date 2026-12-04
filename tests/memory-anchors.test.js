@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const memory = require('../public/memory-anchors');
+const relationships = require('../public/crew-relationships');
 const { isCrewPicture, mergeCrew } = require('../public/organization');
 const { encrypt, decrypt } = require('../public/full-backup');
 
@@ -16,6 +17,89 @@ function fixture(data = {}) {
 const note = { key: 'meetings', value: 'I prepare an agenda.', evidence: 'I prepare an agenda.', classification: 'user reported' };
 const person = { name: 'Sam Park', nickname: 'Skipper', relationship: 'Teammate', observations: [{ evidence: 'Sam joined our project.' }] };
 const localPhoto = 'data:image/jpeg;base64,/9j/2Q==';
+
+test('Crew groups preserve names, overlap, and resolve with whole-word matching', () => {
+  const records = [
+    { id:'me', name:'Captain', groups:['Harbor Team'], isSelf:true },
+    { id:'a', name:'Arden', groups:['Harbor Team','Neighbors'] },
+    { id:'b', name:'Casey', groups:['Ｈａｒｂｏｒ team','Pickleball'] },
+    { id:'c', name:'Sasha', groups:['Neighbors','A'] }
+  ];
+  assert.deepEqual(relationships.normalizeGroups(['  Harbor Team  ', 'harbor   team', 'Neighbors']),
+    ['Harbor Team','Neighbors']);
+  assert.deepEqual(relationships.listGroups(records), ['A','Harbor Team','Neighbors','Pickleball']);
+  assert.deepEqual(relationships.groupMembers(records, 'harbor team').map(member => member.id), ['me','a','b']);
+  assert.deepEqual(memory.relevantCrew(records, 'What does the Harbor Team need from Sasha?').map(member => member.id),
+    ['c','a','b']);
+  assert.deepEqual(memory.relevantCrew(records, 'Would a Harbor teamwork workshop help?'), []);
+});
+
+test('Crew relationships can be read, edited, and removed from either card', () => {
+  const a = {id:'tipony',name:'Tipony'};
+  const b = {id:'devin',name:'Devin'};
+  const c = {id:'tor',name:'Tor',relationships:[{memberId:'devin',label:'Brother'}]};
+  const aSide = [
+    { memberId:'devin', label:'Brother', reverseLabel:'Sibling' },
+    { memberId:'devin', label:'Teammate', reverseLabel:'Teammate' }
+  ];
+  const initial = relationships.applyChanges([a,b,c], a.id, aSide);
+  assert.deepEqual(relationships.forMember(initial[0],initial), aSide);
+  assert.deepEqual(relationships.forMember(initial[1],initial), [
+    { memberId:'tipony',label:'Sibling',reverseLabel:'Brother' },
+    { memberId:'tipony',label:'Teammate',reverseLabel:'Teammate' },
+    { memberId:'tor',label:'Related',reverseLabel:'Brother' }
+  ]);
+  assert.equal(relationships.applyChanges(initial, a.id, aSide), initial);
+  const edited = relationships.applyChanges(initial, b.id, [
+    { memberId:'tipony',label:'Sister',reverseLabel:'Brother' },
+    { memberId:'tor',label:'Related',reverseLabel:'Brother' }
+  ]);
+  assert.deepEqual(relationships.forMember(edited[0], edited), [{memberId:'devin',label:'Brother',reverseLabel:'Sister'}]);
+  assert.equal(edited[2], initial[2]);
+  const removed = relationships.applyChanges(edited, a.id, []);
+  assert.deepEqual(relationships.forMember(removed[0], removed), []);
+  assert.deepEqual(relationships.forMember(removed[1], removed), [{memberId:'tor',label:'Related',reverseLabel:'Brother'}]);
+});
+
+test('Crew saves and backup reconciliation redirect identity links and remove deleted people', () => {
+  const target = { id:'desktop', name:'Sam Park', groups:['Friends'],
+    profileLinks:[{type:'linkedin',value:'sampark',label:'Work'}] };
+  const duplicate = { id:'phone', name:'Sam Park', groups:['friends','Team'],
+    profileLinks:[{type:'linkedin',value:'https://www.linkedin.com/in/sampark',label:''},{type:'email',value:'sam@example.test'}],
+    relationships:[{memberId:'other',label:'Teammate',reverseLabel:'Teammate'}] };
+  const other = { id:'other', name:'Casey', relationships:[
+    {memberId:'phone',label:'Teammate',reverseLabel:'Teammate'},
+    {memberId:'phone',label:'Friend',reverseLabel:'Friend'}
+  ] };
+  const envelope = records => ({version:1,records,savedAt:'',deleted:[]});
+  const current = envelope([target,duplicate,other]);
+  const saved = memory.crewUpdate(current, [mergeCrew(target,duplicate),other]);
+  for (const merged of [
+    saved,
+    memory.merge('crew',current,{
+      ...envelope([{...target,revisions:[duplicate]}]),
+      reconciliations:[{keep:target.id,remove:duplicate.id}]
+    })
+  ]) {
+    const [mergedSam, mergedOther] = merged.records;
+    assert.deepEqual(mergedSam.groups, ['Friends','Team']);
+    assert.deepEqual(mergedSam.profileLinks, [
+      {type:'linkedin',value:'sampark',label:'Work'}, {type:'email',value:'sam@example.test',label:''}
+    ]);
+    assert.deepEqual(relationships.forMember(mergedSam, merged.records), [
+      {memberId:'other',label:'Teammate',reverseLabel:'Teammate'},
+      {memberId:'other',label:'Friend',reverseLabel:'Friend'}
+    ]);
+    assert.equal(JSON.stringify(mergedOther.relationships).includes('\"phone\"'), false);
+    assert(merged.deleted.includes('phone'));
+  }
+  const deleted = memory.crewUpdate(saved, [saved.records[0]]);
+  assert.deepEqual(relationships.forMember(deleted.records[0], deleted.records), []);
+  assert.deepEqual(deleted.records[0].relationships, []);
+  const reopened = memory.merge('crew', deleted, current);
+  assert.equal(reopened.records.length, 1);
+  assert(reopened.deleted.includes('other'));
+});
 
 test('unified Crew restore consolidates evidenced IDs while keeping local edits and other same-name people', () => {
   const importedPhoto = 'data:image/jpeg;base64,/9j/4AAQ';
@@ -113,7 +197,12 @@ test('conflicting evidence is retained separately until reviewed and deletion su
 test('encrypted memory export and restore retain provenance, identities and separate same-name people', async () => {
   const original = fixture().open();
   original.update('captain', current => memory.captainUpdate(current, [note], source));
-  original.update('crew', current => memory.crewUpdate(current, [{ ...person, picture: localPhoto }, { ...person, relationship: 'Neighbor' }]));
+  original.update('crew', current => memory.crewUpdate(current, [
+    { ...person, id:'t1', picture: localPhoto, groups:['Project crew'],
+      profileLinks:[{type:'linkedin',value:'sampark',label:'Work'}],
+      relationships:[{memberId:'t2',label:'Neighbor',reverseLabel:'Neighbor'}] },
+    { ...person, id:'t2', relationship:'Neighbor' }
+  ]));
   const anchors = Object.fromEntries(['captain', 'crew'].map(kind => [kind, original.read(kind)]));
   const backup = await encrypt({ format_version: 'lake-memory/1', anchors }, 'local-test-password');
   const restored = await decrypt(backup, 'local-test-password');

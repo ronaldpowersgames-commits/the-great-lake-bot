@@ -7,17 +7,24 @@
   <meta name="color-scheme" content="dark">
   <title>Connections · The Great Lake</title>
   <link rel="icon" href="/icon.svg">
-  <link rel="stylesheet" href="/connections.css">
-  <script defer src="/session-store.js"></script>
+  <link rel="stylesheet" href="/connections.css?v=crew">
+  <script defer src="/session-store.js?crew-storage=3"></script>
   <script defer src="/whatsapp-export.js"></script>
   <script defer src="/lake-passkeys.js"></script>
-  <script defer src="/connections.js"></script>
+  <script defer src="/connections.js?v=crew"></script>
 </head>
 <body>
 <main>
   <header>
     <a href="/">← The Great Lake</a>
     <h1>Connection Hub</h1>
+    <div id="crew-entry" hidden>
+      <p>Your Crew profile links help you find people. Here you can authorize accounts you want The Lake to read.</p>
+      <nav class="actions" aria-label="Account access">
+        <a href="#direct-connections">Direct connections</a>
+        <a href="#source">Share with SOURCE</a>
+      </nav>
+    </div>
     <p id="notice" role="status" aria-live="polite"></p>
   </header>
   <section id="account" aria-labelledby="account-title">
@@ -43,13 +50,16 @@
       <button>Continue in The Lake</button>
     </form>
   </section>
-  <section aria-labelledby="providers-title">
+  <section id="direct-connections" aria-labelledby="providers-title">
     <h2 id="providers-title">Direct connections</h2>
-    <p>Direct connections are read-only. Retrieved content is displayed for this session. Activity records omit search terms and message content.</p>
+    <p>Authorize read-only access on the provider’s sign-in page, then use the Hub to read available messages. You can pause or disconnect an account here.</p>
+    <p class="muted">Search results stay in this session until you choose to use them. Activity history records access without storing queries or message text.</p>
+    <p id="provider-setup-note" class="muted" hidden>The Lake needs provider setup before you can authorize an account.</p>
     <div id="providers" class="cards"></div>
   </section>
   <section id="investigations" hidden aria-labelledby="investigation-title">
     <h2 id="investigation-title">Investigate</h2>
+    <p id="tide-evidence-hint" class="muted" hidden>Use in a Tide attaches excerpts for review. Sending saves the excerpts with the chat.</p>
     <form id="investigate">
       <label for="question">Question</label>
       <textarea id="question" maxlength="2500" rows="3" required></textarea>
@@ -62,6 +72,7 @@
   </section>
   <section id="source" hidden aria-labelledby="source-title">
     <h2 id="source-title">SOURCE</h2>
+    <p>Pair with SOURCE to share context you select and review incoming observations. Use Direct connections above to read from your linked accounts.</p>
     <p id="source-status"></p>
     <div id="source-controls" hidden>
       <div id="source-actions" class="actions"></div>
@@ -90,7 +101,7 @@
     <button id="show-activity" type="button">Load activity</button>
     <div id="audit-log"></div>
   </section>
-  <section aria-labelledby="import-title">
+  <section id="whatsapp-import" aria-labelledby="import-title">
     <h2 id="import-title">Import a WhatsApp conversation</h2>
     <form id="import">
       <p>Search a personal WhatsApp text export in this tab. The file stays in your browser.</p>
@@ -107,6 +118,7 @@
   <section id="restricted" aria-labelledby="restricted-title">
     <h2 id="restricted-title">Other applications</h2>
     <ul id="restricted-list"></ul>
+    <p>Already have a conversation export as a text file? <a href="/">Open The Lake</a> and attach it to a Tide with <strong>Drop a Chat-Log</strong>.</p>
   </section>
 </main>
 </body>

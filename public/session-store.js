@@ -4,6 +4,14 @@
   const writes = new Map();
   const transferKey = ['connection-hub', 'lake-package'];
 
+  function stagedTransferKey(owner) {
+    if (owner === undefined) return transferKey;
+    if (typeof owner !== 'string' || !owner || owner.length > 200) {
+      throw new Error('Sign in to the Lake account that selected this message.');
+    }
+    return ['connection-hub', 'lake-evidence', owner];
+  }
+
   function readRecovery(key){
     try{
       const items=JSON.parse(localStorage.getItem(key+':recovery-copy')||'null');
@@ -132,28 +140,30 @@
     });
   }
 
-  async function stagePackage(file) {
+  async function stagePackage(file, owner) {
     const id = crypto.randomUUID();
+    const key = stagedTransferKey(owner);
     const transaction = await startTransaction('readwrite');
     await new Promise((resolve, reject) => {
-      transaction.objectStore('accounts').put({ id, file, expires: Date.now() + 15 * 60 * 1000 }, transferKey);
+      transaction.objectStore('accounts').put({ id, file, owner, expires: Date.now() + 15 * 60 * 1000 }, key);
       transaction.oncomplete = resolve;
       transaction.onabort = () => reject(transaction.error || new Error('Could not stage the Lake package on this device.'));
     });
     return id;
   }
 
-  async function takePackage(id) {
+  async function takePackage(id, owner) {
+    const key = stagedTransferKey(owner);
     const transaction = await startTransaction('readwrite');
     return new Promise((resolve, reject) => {
       const store = transaction.objectStore('accounts');
-      const request = store.get(transferKey);
+      const request = store.get(key);
       let file;
       request.onsuccess = () => {
         const pending = request.result;
-        if (!pending) return;
+        if (!pending || pending.owner !== owner) return;
         if (pending.id === id && pending.expires > Date.now()) file = pending.file;
-        if (pending.id === id || pending.expires <= Date.now()) store.delete(transferKey);
+        if (pending.id === id || pending.expires <= Date.now()) store.delete(key);
       };
       transaction.oncomplete = () => resolve(file);
       transaction.onabort = () => reject(transaction.error || new Error('Could not open the staged Lake package.'));

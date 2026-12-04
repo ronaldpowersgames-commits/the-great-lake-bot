@@ -1,0 +1,137 @@
+.crew-own-profile {
+  display: block;
+  margin-top: 8px;
+}
+
+.crew-connection-fields {
+  padding-block: 12px;
+}
+
+.crew-connection-fields.crew-modal-field,
+.crew-connection-fields > .crew-modal-field:last-child {
+  margin-bottom: 0;
+}
+
+.crew-connection-fields .crew-modal-cancel {
+  min-height: 37px;
+  padding: 7px 11px;
+  font-size: 12px;
+}
+
+.crew-connection-input, .crew-labels {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.crew-connection-input input {
+  min-width: 0;
+}
+
+.crew-connection-input button {
+  flex: 0 0 auto;
+}
+
+.crew-labels {
+  flex-wrap: wrap;
+}
+
+.crew-labels:not(:empty) {
+  margin-block: 0 8px;
+}
+
+.crew-label-chip,
+.crew-label-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 4px 9px;
+  border: 1px solid var(--dock-border);
+  border-radius: 999px;
+  color: var(--lake-foam);
+  background: var(--lake-mid);
+  font: inherit;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.crew-label-chip button {
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.crew-label-filter {
+  cursor: pointer;
+}
+
+.crew-label-filter:hover,
+.crew-label-chip button:hover {
+  color: var(--lake-white);
+}
+
+.crew-field-title {
+  margin-bottom: 6px;
+  color: var(--text-dim);
+  font-size: 10px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+
+.crew-relationship-row,
+.crew-profile-link-row {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0 0 8px;
+  padding: 9px;
+  border: 1px solid var(--dock-border);
+  border-radius: 9px;
+}
+
+.crew-relationship-row button,
+.crew-profile-link-row button {
+  justify-self: start;
+}
+
+.crew-my-connections {
+  margin-top: 9px;
+}
+
+.crew-subtle-action {
+  display: inline-block;
+  padding: 7px 0;
+  color: var(--lake-light);
+  font-size: 13px;
+}
+
+.crew-connection-list {
+  display: grid;
+  gap: 6px;
+  list-style: none;
+  font-size: 13px;
+}
+
+.crew-connection-list li,
+.crew-connection-list li a {
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.crew-connection-list li a,
+.crew-person-link {
+  color: var(--lake-light);
+}
+
+.crew-person-link {
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: start;
+  text-decoration: underline;
+  cursor: pointer;
+}

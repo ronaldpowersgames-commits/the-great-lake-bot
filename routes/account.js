@@ -103,8 +103,10 @@ function createAccountRouter({ url = process.env.SUPABASE_URL, key = process.env
       const launch = req.body.surface === 'launch';
       const packageId = launch && typeof req.body.packageId === 'string' && /^[0-9a-f-]{36}$/i.test(req.body.packageId)
         ? req.body.packageId : undefined;
+      const evidenceId = launch && typeof req.body.evidenceId === 'string' && /^[0-9a-f-]{36}$/i.test(req.body.evidenceId)
+        ? req.body.evidenceId : undefined;
       res.cookie(pendingName, JSON.stringify({
-        verifier, remember: req.body.remember === true, created: Date.now(), launch, packageId
+        verifier, remember: req.body.remember === true, created: Date.now(), launch, packageId, evidenceId
       }), { ...pendingOptions, maxAge: 60 * 60 * 1000 });
       res.json({ ok: true });
     } catch (error) {
@@ -127,7 +129,9 @@ function createAccountRouter({ url = process.env.SUPABASE_URL, key = process.env
     const launch = pending?.launch === true;
     const packageHash = launch && typeof pending.packageId === 'string' && /^[0-9a-f-]{36}$/i.test(pending.packageId)
       ? '#lake-package=' + pending.packageId : '';
-    const destination = status => (launch ? '/?account=' : '/connections.html?status=') + status + packageHash;
+    const evidenceHash = launch && typeof pending.evidenceId === 'string' && /^[0-9a-f-]{36}$/i.test(pending.evidenceId)
+      ? '#lake-evidence=' + pending.evidenceId : '';
+    const destination = status => (launch ? '/?account=' : '/connections.html?status=') + status + (packageHash || evidenceHash);
     const age = Date.now() - pending?.created;
     const validProof = /^[A-Za-z0-9_-]{43}$/.test(pending?.verifier || '') && Number.isFinite(age) && age >= 0 && age <= 60 * 60 * 1000;
     if (!validProof) {
