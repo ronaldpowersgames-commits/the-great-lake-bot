@@ -243,6 +243,17 @@ const JSZip = require('jszip');
     const parts = new Map();
     const syncDevice = async () => {
       const device = await browser.newContext();
+      await device.addInitScript(() => {
+        const open = IDBFactory.prototype.open;
+        window.lakeHistoryConnections = [];
+        IDBFactory.prototype.open = function (name, ...args) {
+          const request = open.call(this, name, ...args);
+          if (name === 'great-lake-history') {
+            request.addEventListener('success', () => window.lakeHistoryConnections.push(request.result));
+          }
+          return request;
+        };
+      });
       await device.route('**/account/config', route => route.fulfill({ json: { enabled: true } }));
       await device.route('**/account/session', route => route.fulfill({ json: { user: syncAccount } }));
       await device.route('**/account/sync**', route => {
@@ -302,15 +313,42 @@ const JSZip = require('jszip');
     });
     await autoUpload;
     await second.tab.getByText('Last synced', { exact: false }).waitFor();
-    await first.tab.reload();
-    await first.tab.locator('#loginScreen').waitFor({ state: 'hidden' });
-    await first.tab.waitForFunction(async () => (await LakeSessionStore.read(storageKey('sessions')))
-      .find(tide => tide.id === 'shared_tide')?.history.length === 2);
-    await first.tab.waitForFunction(() => crewMembers.find(member => member.isSelf)?.role === 'Captain across devices');
+    const closed = await first.tab.evaluate(() => {
+      const connections = window.lakeHistoryConnections;
+      const database = connections.at(-1);
+      database.close();
+      try { database.transaction('accounts', 'readonly'); }
+      catch (error) { return { count: connections.length, name: error.name }; }
+      throw new Error('Expected the closed database connection to reject a transaction.');
+    });
+    assert.equal(closed.name, 'InvalidStateError');
+    await first.tab.getByRole('button', { name: 'Sync now' }).click();
+    await first.tab.waitForFunction(() =>
+      document.getElementById('accountSyncStatus').textContent.startsWith('Last synced') &&
+      crewMembers.find(member => member.isSelf)?.role === 'Captain across devices');
+    const synced = await first.tab.evaluate(async () => {
+      const tide = (await LakeSessionStore.read(storageKey('sessions'))).find(item => item.id === 'shared_tide');
+      return { connections: window.lakeHistoryConnections.length, waves: tide.history.length,
+        attachmentLength: tide.history[0].attachments[0].data.length };
+    });
+    assert.deepEqual(synced, { connections: closed.count + 1, waves: 2, attachmentLength: 300023 });
+    const afterUpgrade = await first.tab.evaluate(async () => {
+      const upgradedVersion = window.lakeHistoryConnections.at(-1).version + 1;
+      await new Promise((resolve, reject) => {
+        const upgrade = indexedDB.open('great-lake-history', upgradedVersion);
+        upgrade.onerror = () => reject(upgrade.error);
+        upgrade.onblocked = () => reject(new Error('The old Lake connection blocked the storage upgrade.'));
+        upgrade.onsuccess = () => { upgrade.result.close(); resolve(); };
+      });
+      const archive = await LakeSessionStore.readCrewMemory(storageKey('crewMemoryV1'));
+      return { version: window.lakeHistoryConnections.at(-1).version,
+        role: JSON.parse(archive).records.find(member => member.isSelf)?.role };
+    });
+    assert.deepEqual(afterUpgrade, { version: 2, role: 'Captain across devices' });
     assert.deepEqual(errors, []);
     await first.device.close();
     await second.device.close();
-    console.log('Two independent profiles automatically synced a Tide, a multi-part attachment, Crew, preferences, and a later edit.');
+    console.log('Two independent profiles synced Tides, attachments, Crew, and preferences. The first reconnected after its database closed and after an upgrade.');
   } finally {
     await browser.close();
   }

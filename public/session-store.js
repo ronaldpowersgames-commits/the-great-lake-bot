@@ -1,5 +1,6 @@
 (function () {
   let databasePromise;
+  let storageGeneration = 0;
   const writes = new Map();
   const transferKey = ['connection-hub', 'lake-package'];
 
@@ -23,16 +24,60 @@
   }
 
   function openDatabase() {
-    if (!databasePromise) {
-      databasePromise = new Promise((resolve, reject) => {
-        const request = indexedDB.open('great-lake-history', 1);
-        request.onupgradeneeded = () => request.result.createObjectStore('accounts');
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-        request.onblocked = () => reject(new Error('Close other Lake tabs to finish the storage upgrade.'));
-      }).catch(error => { databasePromise = null; throw error; });
+    if (databasePromise) return databasePromise;
+    const opening = new Promise((resolve, reject) => {
+      // Open the existing schema version. A new database starts at version 1.
+      const request = indexedDB.open('great-lake-history');
+      request.onupgradeneeded = () => {
+        storageGeneration++;
+        request.result.createObjectStore('accounts');
+      };
+      request.onsuccess = () => {
+        const database = request.result;
+        if (databasePromise !== opening) {
+          database.close();
+          return;
+        }
+        database.onclose = () => {
+          storageGeneration++;
+          forgetDatabase(opening);
+        };
+        database.onversionchange = event => {
+          if (event.newVersion === null) storageGeneration++;
+          forgetDatabase(opening);
+          database.close();
+        };
+        resolve(database);
+      };
+      request.onerror = () => reject(request.error);
+      request.onblocked = () => reject(new Error('Close other Lake tabs to finish the storage upgrade.'));
+    }).catch(error => {
+      forgetDatabase(opening);
+      throw error;
+    });
+    databasePromise = opening;
+    return opening;
+  }
+
+  function forgetDatabase(opening) {
+    if (databasePromise === opening) databasePromise = undefined;
+  }
+
+  async function startTransaction(mode, reconnect = true) {
+    const opening = openDatabase();
+    const database = await opening;
+    try {
+      return database.transaction('accounts', mode);
+    } catch (error) {
+      if (error.name !== 'InvalidStateError') throw error;
+      forgetDatabase(opening);
+      database.close();
+      if (!reconnect) {
+        throw new Error('Browser storage disconnected again. Reopen The Lake and try again.', { cause: error });
+      }
+      // No transaction started, so reconnecting cannot repeat a write.
+      return startTransaction(mode, false);
     }
-    return databasePromise;
   }
 
   const tideKey=(key,id)=>[key,'tide',id];
@@ -67,10 +112,13 @@
     store.put({tideIds:ids},key);
   }
 
-  async function transact(key, value, mode) {
-    const database = await openDatabase();
+  async function transact(key, value, mode, expectedGeneration) {
+    const transaction = await startTransaction(mode);
+    if (expectedGeneration !== undefined && expectedGeneration !== storageGeneration) {
+      transaction.abort();
+      throw new Error('Browser storage was reset during sync. Sync will retry with fresh data.');
+    }
     return new Promise((resolve, reject) => {
-      const transaction = database.transaction('accounts', mode);
       const store = transaction.objectStore('accounts');
       let result;
       if(mode==='readonly')readCollection(store,key,items=>{result=items;});
@@ -86,9 +134,8 @@
 
   async function stagePackage(file) {
     const id = crypto.randomUUID();
-    const database = await openDatabase();
+    const transaction = await startTransaction('readwrite');
     await new Promise((resolve, reject) => {
-      const transaction = database.transaction('accounts', 'readwrite');
       transaction.objectStore('accounts').put({ id, file, expires: Date.now() + 15 * 60 * 1000 }, transferKey);
       transaction.oncomplete = resolve;
       transaction.onabort = () => reject(transaction.error || new Error('Could not stage the Lake package on this device.'));
@@ -97,9 +144,8 @@
   }
 
   async function takePackage(id) {
-    const database = await openDatabase();
+    const transaction = await startTransaction('readwrite');
     return new Promise((resolve, reject) => {
-      const transaction = database.transaction('accounts', 'readwrite');
       const store = transaction.objectStore('accounts');
       const request = store.get(transferKey);
       let file;
@@ -162,11 +208,10 @@
   }
 
   async function upsert(key, session) {
-    const database=await openDatabase();
     const snapshot=structuredClone(session);
     delete snapshot.portableImportId;
+    const transaction=await startTransaction('readwrite');
     return new Promise((resolve,reject)=>{
-      const transaction=database.transaction('accounts','readwrite');
       const store=transaction.objectStore('accounts');
       let sessions;
       readCollection(store,key,(stored,previousIds)=>{
@@ -182,10 +227,9 @@
   }
 
   async function portableImport(key, incoming, undo=false){
-    const database=await openDatabase();
+    const tx=await startTransaction('readwrite');
     const journalKey=key+':portable';
     return new Promise((resolve,reject)=>{
-      const tx=database.transaction('accounts','readwrite');
       const store=tx.objectStore('accounts');
       const journal=store.get(journalKey);
       let result;
@@ -223,9 +267,8 @@
     const journalKey=key+':portable';
     // Read through legacy storage before merging the latest IndexedDB values in one transaction.
     await Promise.all([read(key),read(foldersKey),read(journalKey)]);
-    const database=await openDatabase();
+    const tx=await startTransaction('readwrite');
     return new Promise((resolve,reject)=>{
-      const tx=database.transaction('accounts','readwrite');
       const store=tx.objectStore('accounts');
       const folderRead=store.get(foldersKey);
       const journal=store.get(journalKey);
@@ -267,8 +310,9 @@
     });
   }
 
+  function getStorageGeneration() { return storageGeneration; }
   function getSyncBase(key) { return transact([key, 'sync-base'], undefined, 'readonly'); }
-  function saveSyncBase(key, base) { return transact([key, 'sync-base'], base, 'readwrite'); }
+  function saveSyncBase(key, base, generation) { return transact([key, 'sync-base'], base, 'readwrite', generation); }
 
   const crewMemoryRecordKey = key => [key, 'crew-memory'];
 
@@ -296,9 +340,8 @@
   }
 
   async function updateCrewMemory(key, change) {
-    const database = await openDatabase();
+    const tx = await startTransaction('readwrite');
     return new Promise((resolve, reject) => {
-      const tx = database.transaction('accounts', 'readwrite');
       const store = tx.objectStore('accounts');
       const recordKey = crewMemoryRecordKey(key);
       const request = store.get(recordKey);
@@ -342,9 +385,8 @@
   }
 
   async function applySync(key, foldersKey, changes, crewMemoryKey) {
-    const database = await openDatabase();
+    const tx = await startTransaction('readwrite');
     return new Promise((resolve, reject) => {
-      const tx = database.transaction('accounts', 'readwrite');
       const store = tx.objectStore('accounts');
       const mirrors = new Map();
       let failure, previousCrewCopy;
@@ -406,5 +448,5 @@
   }
 
   window.LakeSessionStore = { read, write, upsert, portableImport, mergeBackup, stagePackage, takePackage,
-    getSyncBase, saveSyncBase, readCrewMemory, updateCrewMemory, applySync };
+    getStorageGeneration, getSyncBase, saveSyncBase, readCrewMemory, updateCrewMemory, applySync };
 })();

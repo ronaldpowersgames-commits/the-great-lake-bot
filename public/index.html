@@ -2626,7 +2626,7 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
 
 <script src="/guided-modes.js"></script>
 <script src="/mirror-mode.js"></script>
-<script src="/session-store.js?crew-storage=1"></script>
+<script src="/session-store.js?crew-storage=2"></script>
 <script src="/lake-sync.js?crew-storage=1"></script>
 <script src="/lake-passkeys.js"></script>
 <script src="/snapshot-context.js"></script>
@@ -3936,6 +3936,7 @@ function startAccountSync() {
   const conflicts = document.getElementById('accountSyncConflicts');
   let prepared = false;
   let timer;
+  let syncStorageGeneration;
   const canSync = () => verifiedLakeAccount === owner && navigator.onLine && !waveInFlight && !crewWrites &&
     !crewEditor.classList.contains('show') && !document.getElementById('memoryCabin').open;
 
@@ -3943,16 +3944,20 @@ function startAccountSync() {
   const controller = LakeAccountSync.create({
     owner, canSync, crewMemoryInIndexedDB: true,
     getBase: () => LakeSessionStore.getSyncBase(tideKey + ':' + owner),
-    saveBase: base => LakeSessionStore.saveSyncBase(tideKey + ':' + owner, base),
+    saveBase: base => LakeSessionStore.saveSyncBase(tideKey + ':' + owner, base, syncStorageGeneration),
     async prepare() {
       if (!prepared && canSync()) { prepared = true; await ensureLakeSelf(); }
     },
     async capture() {
       await sessionLoadPromise;
+      syncStorageGeneration = LakeSessionStore.getStorageGeneration();
       const [tides, folders, portable, crewMemory] = await Promise.all([
         LakeSessionStore.read(tideKey), LakeSessionStore.read(foldersKey), LakeSessionStore.read(tideKey + ':portable'),
         LakeSessionStore.readCrewMemory(crewKey)
       ]);
+      if (syncStorageGeneration !== LakeSessionStore.getStorageGeneration()) {
+        throw new Error('Browser storage was reset during sync. Sync will retry with fresh data.');
+      }
       const result = new Map(tides.map(tide => ['tide:' + tide.id, JSON.stringify(tide)]));
       if (folders.length) result.set('folders', JSON.stringify(folders));
       if (portable.length) result.set('portable', JSON.stringify(portable));
@@ -4033,7 +4038,8 @@ function startAccountSync() {
         const tide = allSessions.find(session => 'tide:' + session.id === conflict.id);
         label.textContent = tide?.name || (conflict.id.startsWith('tide:') ? 'Tide ' + conflict.id.slice(5) :
           { 'value:crewMemoryV1': 'Crew Memory', 'value:captainMemoryV1': 'Captain’s Profile', folders: 'Folders',
-            portable: 'Imported Lake packages', 'value:accountProfile': 'Lake profile' }[conflict.id] || conflict.id.slice(6));
+            portable: 'Imported Lake packages', 'value:accountProfile': 'Lake profile', 'value:profilePic': 'Profile photo',
+            'value:suggestedCrew': 'Suggested Crew' }[conflict.id] || conflict.id.slice(6));
         item.append(label);
         for (const [side, text] of [['local', 'Keep this device'], ['remote', 'Use account version']]) {
           const button = document.createElement('button');
