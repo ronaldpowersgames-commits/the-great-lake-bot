@@ -58,7 +58,7 @@
     return { conflicts, decisions };
   }
 
-  function create({ owner, capture, apply, getBase, saveBase, canSync, report, prepare, crewMemoryInIndexedDB }) {
+  function create({ owner, capture, apply, applyTide, refreshTides, getBase, saveBase, canSync, report, prepare, crewMemoryInIndexedDB }) {
     let busy = false;
     let ready = false;
     let enabled = false;
@@ -101,11 +101,22 @@
       }
     }
 
+    async function readLocal(entry, asBytes = false) {
+      if (!entry) return null;
+      if (!entry.load) return asBytes ? encoder.encode(entry.value) : entry.value;
+      const value = await entry.load();
+      if (typeof value === 'string') {
+        const bytes = encoder.encode(value);
+        if (await hashValue(bytes) === entry.hash) return asBytes ? bytes : value;
+      }
+      throw new Error('This device changed during sync. Changes will retry automatically.');
+    }
+
     async function upload(id, entry) {
+      const bytes = await readLocal(entry, true);
       let part = transfers.get(id);
       if (part?.hash !== entry.hash) part = { hash: entry.hash, parts: [] };
       transfers.set(id, part);
-      const bytes = encoder.encode(entry.value);
       const count = Math.max(1, Math.ceil(bytes.length / partSize));
       if (count > 1024) throw new Error('A Lake item is too large to sync. Keep its local copy or export a package.');
       while (part.parts.length < count) part.parts.push(crypto.randomUUID());
@@ -120,14 +131,20 @@
       return { hash: entry.hash, parts: part.parts };
     }
 
-    async function download(downloads, local, edits) {
+    async function verifyDownload(blob, hash) {
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      if (await hashValue(bytes) !== hash) throw new Error('A synced item could not be verified. Your local data was kept.');
+      return decoder.decode(bytes);
+    }
+
+    async function download(downloads, stage) {
       if (!downloads.size) return true;
       let total = 0;
       for (const ref of downloads.values()) total += ref.parts.length;
       downloadProgress = { completed: 0, total };
       status();
 
-      // A batch can contain parts from several entries. Verify each entry before staging its edit.
+      // A batch can contain parts from several entries. Release a Tide's parts before saving it.
       let chunks = [];
       for (const batch of batchesForDownload(downloads)) {
         if (paused || !canSync()) return false;
@@ -138,10 +155,10 @@
         for (const [index, { id, hash, last }] of batch.entries()) {
           chunks.push(decodePart(parts[index]));
           if (!last) continue;
-          const bytes = new Uint8Array(await new Blob(chunks).arrayBuffer());
-          if (await hashValue(bytes) !== hash) throw new Error('A synced item could not be verified. Your local data was kept.');
-          edits.set(id, { previous: local.get(id)?.value ?? null, next: decoder.decode(bytes) });
+          const verification = verifyDownload(new Blob(chunks), hash);
           chunks = [];
+          const next = await verification;
+          if (!await stage(id, next, hash)) return false;
         }
         downloadProgress = { completed: downloadProgress.completed + batch.length, total };
         status();
@@ -154,7 +171,7 @@
       report({ ready, enabled, paused, busy, message: message || failure, conflicts, choices, lastSync, downloadProgress });
     }
 
-    async function reconcile(activate) {
+    async function reconcile(activate, updatedTides) {
       const remote = await request();
       ready = true;
       enabled = remote.version !== null;
@@ -163,7 +180,14 @@
       if (!activate && !enabled) { await prepare(); return; }
       const items = await capture();
       const local = new Map();
-      for (const [id, value] of items) local.set(id, { value, hash: await hashValue(encoder.encode(value)) });
+      for (const [id, item] of items) {
+        if (paused || !canSync()) return;
+        const load = typeof item === 'function' ? item : null;
+        const value = load ? await load() : item;
+        if (value === null) throw new Error('This device changed during sync. Changes will retry automatically.');
+        const hash = await hashValue(encoder.encode(value));
+        local.set(id, load ? { load, hash } : { value, hash });
+      }
       const base = await getBase() || {};
       const result = plan(local, remote.entries, base, choices);
       conflicts = result.conflicts;
@@ -171,20 +195,39 @@
       const next = { ...remote.entries };
       const edits = new Map();
       const downloads = new Map();
+      const uploadedReaders = [];
+      const stage = async (id, value, hash) => {
+        if (paused || !canSync()) return false;
+        const previous = await readLocal(local.get(id));
+        if (paused || !canSync()) return false;
+        const edit = { previous, next: value };
+        if (applyTide && id.startsWith('tide:')) {
+          await applyTide(id, edit, hash);
+          updatedTides.add(id);
+        } else edits.set(id, edit);
+        return true;
+      };
       let publish = !enabled;
       for (const [id, side] of result.decisions) {
+        if (paused || !canSync()) return;
         if (side === 'local') {
-          next[id] = local.has(id) ? await upload(id, local.get(id)) : null;
+          const entry = local.get(id);
+          next[id] = entry ? await upload(id, entry) : null;
+          if (entry?.load) uploadedReaders.push(entry);
           publish = true;
         } else if (remote.entries[id]) {
           downloads.set(id, remote.entries[id]);
         } else {
-          edits.set(id, { previous: local.get(id)?.value ?? null, next: null });
+          if (!await stage(id, null, null)) return;
         }
       }
-      if (!await download(downloads, local, edits)) return;
+      if (!await download(downloads, stage)) return;
       if (paused || !canSync()) return;
       if (publish) {
+        for (const entry of uploadedReaders) {
+          await readLocal(entry);
+          if (paused || !canSync()) return;
+        }
         try {
           await request('', { version: remote.version, entries: next });
         } catch (error) {
@@ -214,10 +257,11 @@
       busy = true;
       status();
       let message;
+      const updatedTides = new Set();
       try {
         if (navigator.locks) await navigator.locks.request('lake-sync:' + owner, { ifAvailable: true },
-          lock => lock && reconcile(activate));
-        else await reconcile(activate);
+          lock => lock && reconcile(activate, updatedTides));
+        else await reconcile(activate, updatedTides);
       } catch (error) {
         ready = true;
         message = error.status === 409 ? 'Your Lake changed during sync. Changes will retry automatically.' : error.message;
@@ -227,6 +271,10 @@
           activationFailure = message;
         }
       } finally {
+        if (updatedTides.size && refreshTides) {
+          try { await refreshTides(updatedTides); }
+          catch (error) { message ||= error.message; }
+        }
         downloadProgress = undefined;
         busy = false;
         status(message);

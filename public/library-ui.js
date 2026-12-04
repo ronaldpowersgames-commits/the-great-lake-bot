@@ -149,7 +149,7 @@ function renderTideTree() {
     const time=document.createElement('span');time.className='tide-time';time.textContent=getTimeAgo(session.time);
     const toggleFlag=async key=>{
       session[key]=!session[key];
-      if(!await persistSessions())session[key]=!session[key];
+      if(!await persistSessions(useCompactLakeHistory ? [session] : allSessions))session[key]=!session[key];
       renderTideTree();
     };
     const actions=document.createElement('select');
@@ -232,7 +232,7 @@ async function saveFolderDialog() {
   if(parentId && !tideFolders.some(folder=>folder.id===parentId)){showToast('That folder is no longer available.');return;}
   if(mode==='move') {
     const chat=allSessions.find(session=>session.id===id);if(!chat)return;
-    const previous=chat.folderId;chat.folderId=parentId;const saved=await persistSessions();
+    const previous=chat.folderId;chat.folderId=parentId;const saved=await persistSessions(useCompactLakeHistory ? [chat] : allSessions);
     if(profile!==storageKey('sessions'))return;
     if(!saved){chat.folderId=previous;return;}
   } else {
@@ -253,10 +253,11 @@ async function removeTideFolder(id) {
   const folder=tideFolders.find(folder=>folder.id===id);if(!folder)return;
   if(!confirm(`Remove "${folder.name}"? Its chats and subfolders will move to its parent; nothing inside will be deleted.`))return;
   const profile=storageKey('sessions');const previousFolders=tideFolders.map(item=>({...item}));const previousSessions=allSessions.map(session=>({...session}));
-  allSessions.filter(session=>session.folderId===id).forEach(session=>{session.folderId=folder.parentId||null;});
+  const moved=allSessions.filter(session=>session.folderId===id);
+  moved.forEach(session=>{session.folderId=folder.parentId||null;});
   tideFolders.filter(item=>item.parentId===id).forEach(item=>{item.parentId=folder.parentId||null;});
   tideFolders=tideFolders.filter(item=>item.id!==id);
-  const savedSessions=await persistSessions();if(profile!==storageKey('sessions'))return;
+  const savedSessions=await persistSessions(useCompactLakeHistory ? moved : allSessions);if(profile!==storageKey('sessions'))return;
   if(!savedSessions){tideFolders=previousFolders;allSessions=previousSessions;renderTides();return;}
   const savedFolders=await persistTideFolders();if(profile!==storageKey('sessions'))return;
   if(!savedFolders)tideFolders=previousFolders;

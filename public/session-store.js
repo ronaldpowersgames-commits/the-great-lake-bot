@@ -22,7 +22,9 @@
   function mirror(key,items){
     if(!Array.isArray(items))return;
     try{
-      const compact=JSON.stringify(items,(field,value)=>field==='data' && typeof value==='string' && value.startsWith('data:') ? undefined : value);
+      const compact=JSON.stringify(items,(field,value)=>
+        ['__lakeTideOverview', '__lakeOverviewMetadata', '__lakeDeferredData'].includes(field) ||
+        (field==='data' && typeof value==='string' && value.startsWith('data:')) ? undefined : value);
       if(compact.length<=1500000)localStorage.setItem(key+':recovery-copy',compact);
       else localStorage.removeItem(key+':recovery-copy');
     }catch{
@@ -89,6 +91,131 @@
   }
 
   const tideKey=(key,id)=>[key,'tide',id];
+  const isTideKey = key => typeof key === 'string' && (key === 'sessions' || key.endsWith('_sessions'));
+  const isTideOverview = tide => tide?.__lakeTideOverview === true;
+
+  function tideMetadata(tide) {
+    const { history, __lakeTideOverview, __lakeOverviewMetadata, ...metadata } = tide;
+    return metadata;
+  }
+
+  function toTideOverview(tide) {
+    if (!Array.isArray(tide?.history) || isTideOverview(tide)) return tide;
+    let deferred = false;
+    const history = tide.history.map(message => {
+      if (!Array.isArray(message?.attachments)) return message;
+      let changed = false;
+      const attachments = message.attachments.map(attachment => {
+        if (typeof attachment?.data !== 'string' || !attachment.data) return attachment;
+        const { data, ...metadata } = attachment;
+        changed = deferred = true;
+        return { ...metadata, __lakeDeferredData: true };
+      });
+      return changed ? { ...message, attachments } : message;
+    });
+    return deferred ? { ...tide, history, __lakeTideOverview: true,
+      __lakeOverviewMetadata: JSON.stringify(tideMetadata(tide)) } : tide;
+  }
+
+  async function getRecord(key) {
+    const transaction = await startTransaction('readonly');
+    return new Promise((resolve, reject) => {
+      const request = transaction.objectStore('accounts').get(key);
+      transaction.oncomplete = () => resolve(request.result);
+      transaction.onabort = () => reject(transaction.error || new Error('Storage was interrupted.'));
+    });
+  }
+
+  async function readTideIds(key) {
+    await (writes.get(key) || Promise.resolve()).catch(() => {});
+    const stored = await getRecord(key);
+    const legacy = localStorage.getItem(key);
+    if (Array.isArray(stored?.tideIds) && !legacy) return stored.tideIds;
+    if (stored === undefined && !legacy && !readRecovery(key)) return [];
+
+    let fromLocal;
+    if (legacy) {
+      try {
+        fromLocal = JSON.parse(legacy);
+        if (!Array.isArray(fromLocal)) throw new Error('Saved session history is not a list.');
+      } catch (error) {
+        if (!Array.isArray(stored?.tideIds) && !Array.isArray(stored)) throw error;
+        if (Array.isArray(stored?.tideIds)) return stored.tideIds;
+      }
+    }
+    const transaction = await startTransaction('readwrite');
+    return new Promise((resolve, reject) => {
+      const store = transaction.objectStore('accounts');
+      const request = store.get(key);
+      let ids;
+      request.onsuccess = () => {
+        const present = request.result;
+        ids = Array.isArray(present?.tideIds) ? [...present.tideIds] : [];
+        const known = new Set(ids);
+        const initial = Array.isArray(present) ? present : present === undefined ? readRecovery(key) || [] : [];
+        for (const tide of [...initial, ...(fromLocal || [])]) {
+          if (known.has(tide.id)) continue;
+          known.add(tide.id);
+          ids.push(tide.id);
+          store.put(tide, tideKey(key,tide.id));
+        }
+        store.put({tideIds:ids},key);
+      };
+      transaction.oncomplete = () => {
+        if (fromLocal && localStorage.getItem(key) === legacy) localStorage.removeItem(key);
+        resolve(ids);
+      };
+      transaction.onabort = () => reject(transaction.error || new Error('Could not migrate saved Tides.'));
+    });
+  }
+
+  async function readTide(key, id) {
+    await (writes.get(key) || Promise.resolve()).catch(() => {});
+    const stored = await getRecord(tideKey(key,id));
+    if (stored !== undefined) return stored;
+    const ids = await readTideIds(key);
+    return ids.includes(id) ? getRecord(tideKey(key,id)) : undefined;
+  }
+
+  async function readTideOverview(key) {
+    try {
+      await readTideIds(key);
+      const transaction = await startTransaction('readonly');
+      return await new Promise((resolve, reject) => {
+        const results = [];
+        const store = transaction.objectStore('accounts');
+        const header = store.get(key);
+        let ids;
+        // Sequential reads allow the original payload for each previous Tide to be released.
+        let index = 0;
+        const next = () => {
+          if (index === ids.length) return;
+          const request = store.get(tideKey(key,ids[index++]));
+          request.onsuccess = () => {
+            if (!request.result) {
+              transaction.abort();
+              return;
+            }
+            results.push(toTideOverview(request.result));
+            next();
+          };
+        };
+        header.onsuccess = () => {
+          ids = header.result?.tideIds || [];
+          next();
+        };
+        transaction.oncomplete = () => {
+          mirror(key,results);
+          resolve(results);
+        };
+        transaction.onabort = () => reject(transaction.error || new Error('Could not open saved Tides.'));
+      });
+    } catch (error) {
+      const recovered = readRecovery(key);
+      if (recovered) error.recoveredSessions = recovered;
+      throw error;
+    }
+  }
 
   function readCollection(store,key,onRead){
     const request=store.get(key);
@@ -120,7 +247,47 @@
     store.put({tideIds:ids},key);
   }
 
-  async function transact(key, value, mode, expectedGeneration) {
+  function putTideOverviews(store, key, tides, previousIds, ids, fail) {
+    const nextIds = new Set(ids);
+    for (const id of previousIds) if (!nextIds.has(id)) store.delete(tideKey(key,id));
+    let index = 0;
+    function next() {
+      try {
+        while (index < tides.length) {
+          const tide = tides[index++];
+          const recordKey = tideKey(key,tide.id);
+          if (!isTideOverview(tide)) {
+            store.put(tide,recordKey);
+            continue;
+          }
+          if (!previousIds.includes(tide.id)) throw new Error('Open this Tide before saving changes to it.');
+          const metadata = tideMetadata(tide);
+          const original = JSON.parse(tide.__lakeOverviewMetadata || '{}');
+          const keys = new Set([...Object.keys(original), ...Object.keys(metadata)]);
+          const changes = [...keys].filter(field => JSON.stringify(original[field]) !== JSON.stringify(metadata[field]));
+          if (!changes.length) continue;
+          const request = store.get(recordKey);
+          request.onsuccess = () => {
+            try {
+              const current = request.result;
+              if (!current) throw new Error('This Tide changed in another tab. Try again.');
+              for (const field of changes) {
+                if (Object.hasOwn(metadata,field)) current[field] = metadata[field];
+                else delete current[field];
+              }
+              store.put(current,recordKey);
+              next();
+            } catch (error) { fail(error); }
+          };
+          return;
+        }
+        store.put({tideIds:ids},key);
+      } catch (error) { fail(error); }
+    }
+    next();
+  }
+
+  async function transact(key, value, mode, expectedGeneration, removedTides) {
     const transaction = await startTransaction(mode);
     if (expectedGeneration !== undefined && expectedGeneration !== storageGeneration) {
       transaction.abort();
@@ -128,15 +295,33 @@
     }
     return new Promise((resolve, reject) => {
       const store = transaction.objectStore('accounts');
-      let result;
+      let result, failure;
       if(mode==='readonly')readCollection(store,key,items=>{result=items;});
-      else if(typeof key === 'string' && (key==='sessions' || key.endsWith('_sessions'))){
+      else if (isTideKey(key)) {
         const previous=store.get(key);
-        previous.onsuccess=()=>putTides(store,key,value,previous.result?.tideIds);
+        previous.onsuccess=()=>{
+          const previousIds = previous.result?.tideIds || [];
+          if (!removedTides && !value.some(isTideOverview)) {
+            putTides(store,key,value,previous.result?.tideIds);
+            return;
+          }
+          if (removedTides && previous.result !== undefined && !Array.isArray(previous.result.tideIds)) {
+            failure = new Error('Could not open saved Tides for this change. Try again.');
+            transaction.abort();
+            return;
+          }
+          const updatedIds = value.map(tide => tide.id);
+          const ids = removedTides ? [...new Set([...updatedIds, ...previousIds.filter(id => !removedTides.has(id))])] : updatedIds;
+          result = ids;
+          putTideOverviews(store,key,value,previousIds,ids,error => {
+            failure = error;
+            transaction.abort();
+          });
+        };
       }else store.put(value,key);
       transaction.oncomplete = () => resolve(result);
       transaction.onerror = () => reject(transaction.error);
-      transaction.onabort = () => reject(transaction.error || new Error('Storage was interrupted.'));
+      transaction.onabort = () => reject(failure || transaction.error || new Error('Storage was interrupted.'));
     });
   }
 
@@ -170,10 +355,13 @@
     });
   }
 
-  function write(key, sessions) {
+  function write(key, sessions, { removeTideIds } = {}) {
     const snapshot = structuredClone(sessions);
-    const pending = (writes.get(key) || Promise.resolve()).catch(() => {}).then(() => transact(key, snapshot, 'readwrite')).then(() => {
-      mirror(key, snapshot);
+    const removedTides = removeTideIds && new Set(removeTideIds);
+    const pending = (writes.get(key) || Promise.resolve()).catch(() => {}).then(() =>
+      transact(key, snapshot, 'readwrite', undefined, removedTides)).then(ids => {
+      if (removedTides && ids) mirrorTideChanges(key,ids,snapshot);
+      else mirror(key, snapshot);
       document.dispatchEvent(new Event('lake-data-saved'));
     });
     writes.set(key, pending);
@@ -217,21 +405,39 @@
     return sessions;
   }
 
+  function mirrorTideChanges(key, ids, changes) {
+    const known = new Map((readRecovery(key) || []).map(tide => [tide.id,tide]));
+    for (const tide of changes) known.set(tide.id,tide);
+    if (ids.some(id => !known.has(id))) {
+      try { localStorage.removeItem(key+':recovery-copy'); } catch {}
+      return;
+    }
+    mirror(key,ids.map(id => known.get(id)));
+  }
+
   async function upsert(key, session) {
+    if (isTideOverview(session)) throw new Error('Open this Tide before saving changes to its Waves.');
     const snapshot=structuredClone(session);
     delete snapshot.portableImportId;
+    await readTideIds(key);
     const transaction=await startTransaction('readwrite');
     return new Promise((resolve,reject)=>{
       const store=transaction.objectStore('accounts');
-      let sessions;
-      readCollection(store,key,(stored,previousIds)=>{
-        sessions=Array.isArray(stored)?stored:readRecovery(key)||[];
-        const index=sessions.findIndex(item=>item.id===snapshot.id);
-        if(index<0)sessions.unshift(snapshot);
-        else sessions[index]=snapshot;
-        putTides(store,key,sessions,previousIds,new Set([snapshot.id]));
-      });
-      transaction.oncomplete=()=>{mirror(key,sessions);document.dispatchEvent(new Event('lake-data-saved'));resolve();};
+      const header = store.get(key);
+      let ids;
+      header.onsuccess = () => {
+        ids = header.result?.tideIds || [];
+        store.put(snapshot,tideKey(key,snapshot.id));
+        if (!ids.includes(snapshot.id)) {
+          ids = [snapshot.id,...ids];
+          store.put({tideIds:ids},key);
+        }
+      };
+      transaction.oncomplete=()=>{
+        mirrorTideChanges(key,ids,[toTideOverview(snapshot)]);
+        document.dispatchEvent(new Event('lake-data-saved'));
+        resolve();
+      };
       transaction.onabort=()=>reject(transaction.error || new Error('Chat save interrupted'));
     });
   }
@@ -323,6 +529,64 @@
   function getStorageGeneration() { return storageGeneration; }
   function getSyncBase(key) { return transact([key, 'sync-base'], undefined, 'readonly'); }
   function saveSyncBase(key, base, generation) { return transact([key, 'sync-base'], base, 'readwrite', generation); }
+
+  async function applyTideSync(key, id, edit, baseKey, remoteHash, expectedGeneration) {
+    const next = edit.next === null ? null : JSON.parse(edit.next);
+    if (edit.next !== null && (!next || next.id !== id || !Array.isArray(next.history) || isTideOverview(next))) {
+      throw new Error('A synced Tide was invalid. Your local data was kept.');
+    }
+    const transaction = await startTransaction('readwrite');
+    if (expectedGeneration !== undefined && expectedGeneration !== storageGeneration) {
+      transaction.abort();
+      throw new Error('Browser storage was reset during sync. Sync will retry with fresh data.');
+    }
+    return new Promise((resolve,reject) => {
+      const store = transaction.objectStore('accounts');
+      const recordKey = tideKey(key,id);
+      const checkpointKey = [baseKey,'sync-base'];
+      const header = store.get(key);
+      const previous = store.get(recordKey);
+      const checkpoint = store.get(checkpointKey);
+      let pending = 3;
+      let ids, failure;
+      function apply() {
+        if (--pending) return;
+        try {
+          // A legacy array needs to migrate through readTideIds before this bounded path changes it.
+          if (header.result && !Array.isArray(header.result.tideIds)) {
+            throw new Error('This device changed during sync. Changes will retry automatically.');
+          }
+          const original = previous.result === undefined ? null : JSON.stringify(previous.result);
+          if (original !== edit.previous) throw new Error('This device changed during sync. Changes will retry automatically.');
+          ids = header.result?.tideIds || [];
+          if (next === null) {
+            store.delete(recordKey);
+            if (ids.includes(id)) {
+              ids = ids.filter(item => item !== id);
+              store.put({tideIds:ids},key);
+            }
+          } else {
+            store.put(next,recordKey);
+            if (!ids.includes(id)) {
+              ids = [...ids,id];
+              store.put({tideIds:ids},key);
+            }
+          }
+          store.put({...(checkpoint.result || {}), ['tide:' + id]:remoteHash},checkpointKey);
+        } catch (error) {
+          failure = error;
+          transaction.abort();
+        }
+      }
+      header.onsuccess = previous.onsuccess = checkpoint.onsuccess = apply;
+      transaction.oncomplete = () => {
+        const overview = next === null ? undefined : toTideOverview(next);
+        mirrorTideChanges(key,ids,overview ? [overview] : []);
+        resolve(overview);
+      };
+      transaction.onabort = () => reject(failure || transaction.error || new Error('Tide sync was interrupted.'));
+    });
+  }
 
   const crewMemoryRecordKey = key => [key, 'crew-memory'];
 
@@ -457,6 +721,7 @@
     });
   }
 
-  window.LakeSessionStore = { read, write, upsert, portableImport, mergeBackup, stagePackage, takePackage,
-    getStorageGeneration, getSyncBase, saveSyncBase, readCrewMemory, updateCrewMemory, applySync };
+  window.LakeSessionStore = { read, write, upsert, readTideIds, readTide, readTideOverview, toTideOverview, isTideOverview,
+    portableImport, mergeBackup, stagePackage, takePackage, getStorageGeneration, getSyncBase, saveSyncBase,
+    readCrewMemory, updateCrewMemory, applySync, applyTideSync };
 })();

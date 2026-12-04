@@ -623,6 +623,89 @@ test('account downloads batch parts across items, report progress, and verify al
   assert.match(state.message, /could not be verified/);
 });
 
+test('bounded Tide sync checkpoints verified items and resumes without downloading them again', async t => {
+  const hash = value => createHash('sha256').update(value).digest('hex');
+  const first = 'tide:first', second = 'tide:second', removed = 'tide:removed';
+  const local = new Map([[first, 'old first'], [removed, 'old removed']]);
+  let base = { [first]: hash('old first'), [removed]: hash('old removed') };
+  let version = 'saved';
+  const parts = { first: 'new first', second: 'new second' };
+  const manifest = {
+    [first]: { hash: hash(parts.first), parts: ['first'] },
+    [second]: { hash: hash(parts.second), parts: ['second'] },
+    [removed]: null
+  };
+  const batches = [], refreshed = [];
+  let state, badPart = true, savedBases = 0;
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    if (path === '/account/sync' && !options.method) return json({ version, entries: manifest });
+    assert.equal(path, '/account/sync/read');
+    const { ids } = JSON.parse(options.body);
+    batches.push(ids);
+    return json({ parts: ids.map(id => Buffer.from(id === 'second' && badPart ? 'corrupt second' : parts[id]).toString('base64')) });
+  });
+  const options = {
+    owner, capture: () => new Map([...local.keys()].map(id => [id, async () => local.get(id) ?? null])),
+    async applyTide(id, { previous, next }, remoteHash) {
+      assert.equal(previous, local.get(id) ?? null);
+      if (next === null) local.delete(id);
+      else local.set(id, next);
+      base[id] = remoteHash;
+    },
+    refreshTides(ids) { refreshed.push([...ids]); },
+    apply() { assert.fail('Tides must use the bounded write'); },
+    getBase: () => ({ ...base }),
+    saveBase(next) { savedBases++; base = next; },
+    canSync: () => true, prepare() {}, report(next) { state = next; }
+  };
+  await createSync(options).sync();
+  assert.match(state.message, /could not be verified/);
+  assert.deepEqual(batches, [['first', 'second']]);
+  assert.deepEqual(refreshed, [[removed, first]]);
+  assert.equal(local.get(first), 'new first');
+  assert.equal(local.has(removed), false);
+  assert.equal(local.has(second), false);
+  assert.equal(base[first], manifest[first].hash);
+  assert.equal(base[removed], null);
+  assert.equal(savedBases, 0);
+
+  badPart = false;
+  await createSync(options).sync();
+  assert.deepEqual(batches, [['first', 'second'], ['second']]);
+  assert.deepEqual(refreshed, [[removed, first], [second]]);
+  assert.equal(local.get(second), 'new second');
+  assert.equal(savedBases, 1);
+  assert.ok(state.lastSync);
+
+  version = 'updated';
+  parts.first = 'newer first';
+  manifest[first].hash = hash(parts.first);
+  await createSync(options).sync();
+  assert.deepEqual(batches.at(-1), ['first']);
+  assert.equal(local.get(first), 'newer first');
+  assert.deepEqual(state.conflicts, []);
+});
+
+test('lazy Tide uploads reject a local change before publishing their manifest', async t => {
+  const paths = [];
+  let state, reads = 0;
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    paths.push([path, options.method]);
+    if (path === '/account/sync/parts') return json({ ok: true });
+    return json({ version: 'saved', entries: {} });
+  });
+  const controller = createSync({
+    owner,
+    capture: () => new Map([['tide:sample', async () => ++reads < 3 ? 'Original local Tide' : 'Newer local Tide']]),
+    apply() { assert.fail('No remote changes to apply'); },
+    getBase() {}, saveBase() { assert.fail('No manifest was published'); },
+    canSync: () => true, prepare() {}, report(next) { state = next; }
+  });
+  await controller.sync();
+  assert.deepEqual(paths, [['/account/sync', undefined], ['/account/sync/parts', 'POST']]);
+  assert.match(state.message, /changed during sync/);
+});
+
 test('first sync retries transient part writes once and keeps the error visible after a passive check', async t => {
   const partBodies = [];
   let manifestWrites = 0;

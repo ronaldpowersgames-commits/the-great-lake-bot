@@ -2663,8 +2663,8 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
 
 <script src="/guided-modes.js"></script>
 <script src="/mirror-mode.js"></script>
-<script src="/session-store.js?crew-storage=3"></script>
-<script src="/lake-sync.js?crew-storage=2"></script>
+<script src="/session-store.js?sync=compact"></script>
+<script src="/lake-sync.js?sync=compact"></script>
 <script src="/lake-passkeys.js"></script>
 <script src="/snapshot-context.js"></script>
 <script src="/full-backup.js"></script>
@@ -2702,6 +2702,9 @@ const lakeAccountEvents = typeof BroadcastChannel === 'function' ? new Broadcast
 let currentProfilePic = null;
 let deferredInstallPrompt = null;
 let allSessions       = [];
+const useCompactLakeHistory = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+let tideOpenRequest = 0;
 let sessionHistoryKey = null;
 let sessionLoadPromise = Promise.resolve();
 let lastResponseModel = null;
@@ -3973,6 +3976,7 @@ function startAccountSync() {
   const tideKey = storageKey('sessions');
   const foldersKey = storageKey('folders');
   const crewKey = storageKey('crewMemoryV1');
+  const baseKey = tideKey + ':' + owner;
   const pauseKey = storageKey('syncPaused');
   const values = new Map(LAKE_SYNC_VALUES.map(name => ['value:' + name, storageKey(name)]));
   const status = document.getElementById('accountSyncStatus');
@@ -3986,10 +3990,23 @@ function startAccountSync() {
     !crewEditor.classList.contains('show') && !document.getElementById('memoryCabin').open;
 
   document.getElementById('accountSync').hidden = false;
+  const recoveryUrl = new URL(window.location.href);
+  if (recoveryUrl.searchParams.get('sync') === 'paused') {
+    localStorage.setItem(pauseKey, '1');
+    recoveryUrl.searchParams.delete('sync');
+    window.history.replaceState(window.history.state, '', recoveryUrl);
+  }
   const controller = LakeAccountSync.create({
     owner, canSync, crewMemoryInIndexedDB: true,
-    getBase: () => LakeSessionStore.getSyncBase(tideKey + ':' + owner),
-    saveBase: base => LakeSessionStore.saveSyncBase(tideKey + ':' + owner, base, syncStorageGeneration),
+    getBase: () => LakeSessionStore.getSyncBase(baseKey),
+    saveBase: base => LakeSessionStore.saveSyncBase(baseKey, base, syncStorageGeneration),
+    ...(useCompactLakeHistory ? {
+      async applyTide(ref, edit, hash) {
+        if (!canSync()) throw new Error('This device changed during sync. Changes will retry automatically.');
+        await LakeSessionStore.applyTideSync(tideKey, ref.slice(5), edit, baseKey, hash, syncStorageGeneration);
+      },
+      refreshTides: changed => verifiedLakeAccount === owner && refreshTideOverview(tideKey, changed)
+    } : {}),
     async prepare() {
       if (!prepared && canSync()) { prepared = true; await ensureLakeSelf(); }
     },
@@ -3997,13 +4014,20 @@ function startAccountSync() {
       await sessionLoadPromise;
       syncStorageGeneration = LakeSessionStore.getStorageGeneration();
       const [tides, folders, portable, crewMemory] = await Promise.all([
-        LakeSessionStore.read(tideKey), LakeSessionStore.read(foldersKey), LakeSessionStore.read(tideKey + ':portable'),
+        useCompactLakeHistory ? LakeSessionStore.readTideIds(tideKey) : LakeSessionStore.read(tideKey),
+        LakeSessionStore.read(foldersKey), LakeSessionStore.read(tideKey + ':portable'),
         LakeSessionStore.readCrewMemory(crewKey)
       ]);
       if (syncStorageGeneration !== LakeSessionStore.getStorageGeneration()) {
         throw new Error('Browser storage was reset during sync. Sync will retry with fresh data.');
       }
-      const result = new Map(tides.map(tide => ['tide:' + tide.id, JSON.stringify(tide)]));
+      const result = new Map(useCompactLakeHistory ? tides.map(id => ['tide:' + id, async () => {
+        const tide = await LakeSessionStore.readTide(tideKey, id);
+        if (syncStorageGeneration !== LakeSessionStore.getStorageGeneration()) {
+          throw new Error('Browser storage was reset during sync. Sync will retry with fresh data.');
+        }
+        return tide ? JSON.stringify(tide) : null;
+      }]) : tides.map(tide => ['tide:' + tide.id, JSON.stringify(tide)]));
       if (folders.length) result.set('folders', JSON.stringify(folders));
       if (portable.length) result.set('portable', JSON.stringify(portable));
       if (crewMemory !== null) result.set('value:crewMemoryV1', crewMemory);
@@ -4056,6 +4080,14 @@ function startAccountSync() {
       restoreSpeechRate();
       await loadCrew();
       loadSuggestedCrew();
+      if (useCompactLakeHistory) {
+        if (edits.has('folders')) {
+          const folders = edits.get('folders').next;
+          tideFolders = LakeOrganization.cleanFolders(folders === null ? [] : JSON.parse(folders));
+        }
+        renderTides();
+        return;
+      }
       const active = currentSessionId;
       sessionHistoryKey = null;
       await loadSessionHistory();
@@ -4234,7 +4266,7 @@ function loadSessionHistory() {
   const folderKey=storageKey('folders');
   sessionLoadPromise = (async () => {
     let sessions;
-    try { sessions = await LakeSessionStore.read(key); }
+    try { sessions = await (useCompactLakeHistory ? LakeSessionStore.readTideOverview(key) : LakeSessionStore.read(key)); }
     catch(error) {
       try { sessions = error.recoveredSessions || JSON.parse(localStorage.getItem(key) || '[]'); }
       catch { sessions = []; }
@@ -4252,14 +4284,39 @@ function loadSessionHistory() {
       return {...session,...title};
     });
     renderTides();
-    if(renamed)await persistSessions(allSessions,key);
+    if(renamed && !useCompactLakeHistory)await persistSessions(allSessions,key);
   })();
   return sessionLoadPromise;
 }
 
-async function persistSessions(sessions = allSessions, key = storageKey('sessions')) {
+function compactTideLibrary(sessions) {
+  return useCompactLakeHistory ? sessions.map(session => session.id === currentSessionId ?
+    session : LakeSessionStore.toTideOverview(session)) : sessions;
+}
+
+function tideWithAttachments(tide, key) {
+  return useCompactLakeHistory && LakeSessionStore.isTideOverview(tide) ?
+    LakeSessionStore.readTide(key, tide.id) : tide;
+}
+
+async function refreshTideOverview(key, changed = new Set()) {
+  const sessions = await LakeSessionStore.readTideOverview(key);
+  if (key !== storageKey('sessions')) return;
+  const openId = currentSessionId;
+  const openTide = allSessions.find(session => session.id === openId);
+  const refreshActive = changed.has('tide:' + openId) && !waveInFlight;
+  allSessions = sessions.map(session => session.id === openId && openTide && !refreshActive ? openTide :
+    { ...session, ...LakeOrganization.titleFor(session, session.history || []) });
+  if (refreshActive) {
+    if (allSessions.some(session => session.id === openId)) await loadTide(openId);
+    else newSession();
+  }
+  renderTides();
+}
+
+async function persistSessions(sessions = allSessions, key = storageKey('sessions'), removeTideIds = []) {
   try {
-    await LakeSessionStore.write(key, sessions);
+    await LakeSessionStore.write(key, sessions, useCompactLakeHistory ? { removeTideIds } : undefined);
     return true;
   } catch(error) {
     console.warn('Could not save device history:', error);
@@ -4274,20 +4331,25 @@ async function saveSession(target) {
   const id = target?.id || currentSessionId;
   const history = target?.history || chatHistory;
   const key = target?.key || storageKey('sessions');
-  const sessions = key === storageKey('sessions') ? allSessions : await LakeSessionStore.read(key);
   if (!id || history.length === 0) return;
+  const sessions = key === storageKey('sessions') ? allSessions : useCompactLakeHistory ?
+    [await LakeSessionStore.readTide(key, id)].filter(Boolean) : await LakeSessionStore.read(key);
   const existingIdx = sessions.findIndex(s => s.id === id);
+  const existing = sessions[existingIdx];
+  const { __lakeTideOverview, __lakeOverviewMetadata, ...previous } = existing || {};
   const sessionData = {
-    ...(sessions[existingIdx] || {}),
+    ...previous,
     id,
-    ...LakeOrganization.titleFor(sessions[existingIdx],history),
+    ...LakeOrganization.titleFor(existing,history),
     preview: history[0]?.content?.substring(0, 60) || '',
     time:    new Date().toISOString(),
     history,
-    mood:    key === storageKey('sessions') && id === currentSessionId ? currentMood : sessions[existingIdx]?.mood || target?.mood || currentMood
+    mood:    key === storageKey('sessions') && id === currentSessionId ? currentMood : existing?.mood || target?.mood || currentMood
   };
-  if (existingIdx >= 0) sessions[existingIdx] = sessionData;
-  else sessions.unshift(sessionData);
+  const presentation = useCompactLakeHistory && id !== currentSessionId ?
+    LakeSessionStore.toTideOverview(sessionData) : sessionData;
+  if (existingIdx >= 0) sessions[existingIdx] = presentation;
+  else sessions.unshift(presentation);
   if (key === storageKey('sessions')) renderTides();
   try { await LakeSessionStore.upsert(key,sessionData); }
   catch(error){showToast('Could not save this Tide. Export a backup before closing.');throw error;}
@@ -4315,9 +4377,36 @@ function getTimeAgo(isoStr) {
   return Math.floor(hrs / 24) + 'd';
 }
 
+function compactCurrentTide() {
+  if (!useCompactLakeHistory) return;
+  const index = allSessions.findIndex(tide => tide.id === currentSessionId);
+  if (index >= 0) allSessions[index] = LakeSessionStore.toTideOverview(allSessions[index]);
+}
+
 function loadTide(sessionId) {
+  const opening = ++tideOpenRequest;
   const session = allSessions.find(s => s.id === sessionId);
   if (!session) return;
+  if (useCompactLakeHistory && LakeSessionStore.isTideOverview(session)) {
+    const key = storageKey('sessions');
+    return LakeSessionStore.readTide(key, sessionId).then(full => {
+      if (opening !== tideOpenRequest || key !== storageKey('sessions')) return;
+      if (!full) { showToast('This Tide is no longer stored on this device.'); return; }
+      showTide({ ...full, ...LakeOrganization.titleFor(full, full.history || []) });
+    }).catch(() => {
+      if (opening === tideOpenRequest) showToast('Could not open this Tide. Try opening it again.');
+    });
+  }
+  return showTide(session);
+}
+
+function showTide(session) {
+  const sessionId = session.id;
+  if (useCompactLakeHistory) {
+    if (currentSessionId !== sessionId) compactCurrentTide();
+    const index = allSessions.findIndex(tide => tide.id === sessionId);
+    if (index >= 0) allSessions[index] = session;
+  }
   if(currentSessionId!==sessionId)clearTideOverlays();
   currentSessionId = sessionId;
   if(crewSortMode()==='relevance')renderCrew();
@@ -4356,8 +4445,9 @@ async function deleteSession(e, sessionId) {
   const session=allSessions.find(item=>item.id===sessionId);
   if(!session || !await archiveDeletedTides([session]))return;
   if (activeWave?.id === sessionId) activeWave.discarded = true;
-  allSessions = allSessions.filter(s => s.id !== sessionId);
-  await persistSessions();
+  const remaining = allSessions.filter(tide => tide.id !== sessionId);
+  if (!await persistSessions(useCompactLakeHistory ? [] : remaining, storageKey('sessions'), [sessionId])) return;
+  allSessions = allSessions.filter(tide => tide.id !== sessionId);
   if (currentSessionId === sessionId) newSession();
   else renderTides();
 }
@@ -4369,7 +4459,7 @@ async function applyTideName(sessionId,newName){
   if(!session||!clean)return false;
   const previous={name:session.name,nameSource:session.nameSource};session.name=clean;
   session.nameSource='manual';
-  if(!await persistSessions()){session.name=previous.name;session.nameSource=previous.nameSource;renderTides();return false;}
+  if(!await persistSessions(useCompactLakeHistory ? [session] : allSessions)){session.name=previous.name;session.nameSource=previous.nameSource;renderTides();return false;}
   renderTides();
   return true;
 }
@@ -4393,21 +4483,30 @@ async function executeManualRenameCommand(title,rawCommand){
 
 async function clearHistory() {
   if (allSessions.length && confirm('Move all past tides to recovery?')) {
-    if(!await archiveDeletedTides(allSessions))return;
-    if (activeWave?.key === storageKey('sessions')) activeWave.discarded = true;
-    try { await LakeSessionStore.write(storageKey('sessions'), []); }
-    catch { showToast('History could not be cleared. Please try again.'); return; }
-    allSessions = [];
-    localStorage.removeItem(storageKey('sessions'));
+    const key = storageKey('sessions');
+    const sessions = allSessions.slice();
+    if(!await archiveDeletedTides(sessions) || key !== storageKey('sessions'))return;
+    if (activeWave?.key === key) activeWave.discarded = true;
+    const ids = new Set(sessions.map(tide => tide.id));
+    if (!await persistSessions([],key,[...ids])) return;
+    allSessions = useCompactLakeHistory ? allSessions.filter(tide => !ids.has(tide.id)) : [];
+    localStorage.removeItem(key);
     renderTides(); newSession(); toggleDepths();
   }
 }
 
 async function archiveDeletedTides(sessions){
   const key=storageKey('deletedTides');
+  const tideKey=storageKey('sessions');
   try {
     const batches=await LakeSessionStore.read(key);
-    await LakeSessionStore.write(key,[...batches,sessions]);
+    const complete = [];
+    for (const session of sessions) {
+      const full = await tideWithAttachments(session, tideKey);
+      if (!full) throw new Error('A Tide could not be read for recovery.');
+      complete.push(full);
+    }
+    await LakeSessionStore.write(key,[...batches,complete]);
     return true;
   } catch {
     showToast('Could not save a recovery copy. Nothing was deleted.');
@@ -4424,10 +4523,11 @@ async function restoreDeletedTides(){
     if(!batch){showToast('No deleted chats to restore');return;}
     if(sessionKey!==storageKey('sessions'))return;
     const activeIds=new Set(allSessions.map(session=>session.id));
-    const restored=[...allSessions,...batch.filter(session=>!activeIds.has(session.id))];
-    if(!await persistSessions(restored,sessionKey))return;
+    const additions=batch.filter(session=>!activeIds.has(session.id));
+    const restored=[...allSessions,...additions];
+    if(!await persistSessions(useCompactLakeHistory ? additions : restored,sessionKey))return;
     if(sessionKey===storageKey('sessions')){
-      allSessions=restored;
+      allSessions=compactTideLibrary(restored);
       renderTides();
     }
     await LakeSessionStore.write(key,batches);
@@ -4450,12 +4550,12 @@ async function loadEmailSessions() {
     if (!res.ok || res.headers.get('X-Lake-Account') !== verifiedLakeAccount) return;
     const emailSessions = await res.json();
     if (!emailSessions.length) return;
-    let changed = false;
+    const added = [];
     emailSessions.forEach(es => {
       const exists = allSessions.find(s => s.id === es.id);
       if (!exists) {
         const emailBody = es.messages?.[0]?.content || '';
-        allSessions.unshift({
+        const tide = {
           id: es.id, name: '📧 ' + (es.title || es.subject || 'Email'),
           preview: 'From: ' + (es.from || 'Unknown'),
           time: es.date || new Date().toISOString(),
@@ -4463,12 +4563,14 @@ async function loadEmailSessions() {
           emailRaw: emailBody,
           history: [{ role: 'user', content: emailBody, time: es.date || new Date().toISOString(), attachments: es.attachments || [] }],
           mood: 'analytical'
-        });
-        changed = true;
+        };
+        allSessions.unshift(tide);
+        added.unshift(tide);
       }
     });
-    if (changed) {
-      await persistSessions();
+    if (added.length) {
+      await persistSessions(useCompactLakeHistory ? added : allSessions);
+      allSessions = compactTideLibrary(allSessions);
       renderTides();
     }
   } catch(e) { console.log('No email sessions available'); }
@@ -4503,6 +4605,8 @@ function castNewLine(event){
   newSession();
 }
 function newSession() {
+  tideOpenRequest++;
+  compactCurrentTide();
   clearTideOverlays();
   document.getElementById('downloadSnapshotButton').hidden = true;
   currentSessionId = 'session_' + Date.now();
@@ -5940,7 +6044,10 @@ async function readMeetingCurrents(queryOverride) {
   const originKey = storageKey('sessions');
   readingMeetingArchive = true;
   try {
-    for(const session of allSessions) {
+    for(const overview of allSessions) {
+      if (!overview.history?.some(message => message.attachments?.some(file => /\.(txt|log|pdf)$/i.test(file.name)))) continue;
+      const session = await tideWithAttachments(overview, originKey);
+      if (!session) continue;
       for(const [messageIndex, message] of (session.history || []).entries()) {
         for(const [fileIndex, file] of (message.attachments || []).entries()) {
           if(!/\.(txt|log|pdf)$/i.test(file.name) || !file.data) continue;
@@ -6037,21 +6144,32 @@ async function recurringMeetingEvidence(currentSources,sessionId,question){
   const candidates=[];
   for(const session of allSessions){
     if(session.id===sessionId)continue;
-    for(const message of session.history||[])for(const file of message.attachments||[]){
-      if(!file.data || !/\.(txt|log)$/i.test(file.name) ||
+    for(const [messageIndex, message] of (session.history || []).entries())
+    for(const [fileIndex, file] of (message.attachments || []).entries()){
+      if((!file.data && !file.__lakeDeferredData) || !/\.(txt|log)$/i.test(file.name) ||
           currentSources.some(current=>current.name===file.name && current.sourceId===file.sourceId))continue;
       const date=LakeMeetingMemory.dateOf(file.name,file.meetingDate).date;
-      if(!latestDate || !date || date<latestDate)candidates.push({file,session,date,seriesMatch:anchors.has(seriesKey(file.name))});
+      if(!latestDate || !date || date<latestDate)candidates.push({file,session,messageIndex,fileIndex,date,seriesMatch:anchors.has(seriesKey(file.name))});
     }
   }
-  const documents=candidates.sort((a,b)=>Number(b.seriesMatch)-Number(a.seriesMatch) ||
-    String(b.date||'').localeCompare(String(a.date||''))).flatMap(({file,session},index)=>{
+  const sorted=candidates.sort((a,b)=>Number(b.seriesMatch)-Number(a.seriesMatch) ||
+    String(b.date||'').localeCompare(String(a.date||'')));
+  const documents = [];
+  const key = storageKey('sessions');
+  let hydrated;
+  for (const [index, { file, session, messageIndex, fileIndex }] of sorted.entries()) {
     try {
-      const bytes=Uint8Array.from(atob(file.data.split(',')[1]),char=>char.charCodeAt(0));
-      return [{id:session.id+'/'+index,sessionId:session.id,filename:file.name,meetingDate:file.meetingDate,
-        text:new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)}];
-    } catch {return [];}
-  });
+      let payload = file.data;
+      if (!payload) {
+        if (hydrated?.id !== session.id) hydrated = await tideWithAttachments(session, key);
+        payload = hydrated?.history?.[messageIndex]?.attachments?.[fileIndex]?.data;
+      }
+      if (!payload) continue;
+      const bytes=Uint8Array.from(atob(payload.split(',')[1]),char=>char.charCodeAt(0));
+      documents.push({id:session.id+'/'+index,sessionId:session.id,filename:file.name,meetingDate:file.meetingDate,
+        text:new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)});
+    } catch { /* Continue using the remaining saved sources. */ }
+  }
   if(!documents.length)return null;
   const evidence=LakeMeetingMemory.retrieve(documents,[question,...anchors.keys(),...context].join(' ').slice(0,2200),crewMembers,10000);
   return evidence.passages.length && evidence.coverage.selection==='keyword and confirmed-alias matches'?evidence:null;
@@ -6480,7 +6598,7 @@ async function importPortableLake(file){
     const result=await LakeSessionStore.portableImport(key,{id:pkg.id,kind:pkg.kind,profiles:pkg.profiles,sessions:pkg.sessions});
     if(!result){showToast('This Lake package was already imported.');return;}
     if(key!==storageKey('sessions'))return;
-    allSessions=result.sessions;
+    allSessions=compactTideLibrary(result.sessions);
     renderTides();
     showToast('Lake package added. Undo is available under Your Lake.');
   }catch(error){showToast('Lake import failed: '+error.message);}
@@ -6492,7 +6610,7 @@ async function undoPortableLake(){
     const result=await LakeSessionStore.portableImport(key,null,true);
     if(!result){showToast('No recent Lake import to undo.');return;}
     if(key!==storageKey('sessions'))return;
-    allSessions=result.sessions;
+    allSessions=compactTideLibrary(result.sessions);
     if(currentSessionId && chatHistory.length && !allSessions.some(item=>item.id===currentSessionId))newSession();
     renderTides();
     showToast('Latest Lake import undone.');
@@ -6657,7 +6775,7 @@ async function restoreLakeBackup(file,preparedBackup){
     const localProfile=profileOrigin?{id:profileOrigin,data:portableLakeProfile()}:null;
     const result=await LakeSessionStore.mergeBackup(key,storageKey('folders'),data,LakeOrganization.cleanFolders,localProfile);
     if(key!==storageKey('sessions'))return;
-    allSessions=result.sessions;
+    allSessions=compactTideLibrary(result.sessions);
     tideFolders=result.folders;
     if(data.memory)await restoreMemoryBackup(data.memory);
     const knownCrew=new Set(crewMembers.map(item=>String(item.name||'').toLowerCase()));
@@ -9259,7 +9377,7 @@ async function deleteBubble(waveEl) {
   const key=storageKey('sessions');
   const updated={...session,history:chatHistory.filter(item=>item!==message)};
   delete updated.portableImportId;
-  if(!await persistSessions(allSessions.map(item=>item===session?updated:item),key))return;
+  if(!await persistSessions(useCompactLakeHistory ? [updated] : allSessions.map(item=>item===session?updated:item),key))return;
   if(key!==storageKey('sessions'))return;
   allSessions=allSessions.map(item=>item===session?updated:item);
   if(currentSessionId===updated.id)loadTide(updated.id);
@@ -9775,7 +9893,7 @@ function setupSwipe() {
   });
 }
 </script>
-<script src="/library-ui.js?crew-connections=1"></script>
+<script src="/library-ui.js?sync=compact"></script>
 <script src="/audio-pronunciation.js"></script>
 <script src="/audio-export.js"></script>
 </body>
