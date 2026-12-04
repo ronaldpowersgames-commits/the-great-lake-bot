@@ -2627,7 +2627,7 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
 <script src="/guided-modes.js"></script>
 <script src="/mirror-mode.js"></script>
 <script src="/session-store.js?crew-storage=2"></script>
-<script src="/lake-sync.js?crew-storage=1"></script>
+<script src="/lake-sync.js?crew-storage=2"></script>
 <script src="/lake-passkeys.js"></script>
 <script src="/snapshot-context.js"></script>
 <script src="/full-backup.js"></script>
@@ -4026,8 +4026,15 @@ function startAccountSync() {
       pause.hidden = !state.enabled && !state.paused;
       pause.disabled = state.busy;
       pause.textContent = state.paused ? 'Resume on this device' : 'Pause on this device';
+      const download = state.downloadProgress;
+      let busyMessage = 'Syncing your Lake…';
+      if (download?.total) {
+        const percent = Math.floor(100 * download.completed / download.total);
+        busyMessage = download.completed === download.total ? 'Applying downloaded changes…' :
+          'Downloading your Lake… ' + percent + '%';
+      }
       status.textContent = state.message || (state.paused ? 'Sync paused on this device.' : state.busy ?
-        'Syncing your Lake…' : state.conflicts.length ? 'These items changed in two places. Choose the version to keep.' :
+        busyMessage : state.conflicts.length ? 'These items changed in two places. Choose the version to keep.' :
         state.lastSync ? 'Last synced ' + state.lastSync.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) :
         state.ready ? 'Account sync is off.' : 'Checking account sync…');
       conflicts.replaceChildren();

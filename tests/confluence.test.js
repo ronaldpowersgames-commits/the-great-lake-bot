@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const express = require('express');
 const { createAccountRouter } = require('../routes/account');
 const { createConfluenceRouter } = require('../routes/confluence');
@@ -568,6 +569,58 @@ test('sync plans first-time merges, edits, deletions and simultaneous changes wi
   assert.equal(new Map(plan(local, remote, base, choices).decisions).get('collision'), 'remote');
   local.set('collision', { hash: 'changed again' });
   assert.equal(plan(local, remote, base, choices).conflicts[0].id, 'collision');
+});
+
+test('account downloads batch parts across items, report progress, and verify all edits before applying', async t => {
+  const values = new Map();
+  const entries = {};
+  for (const [index, count] of [3, 6, 2].entries()) {
+    const id = 'tide:sample-' + index;
+    const parts = Array.from({ length: count }, (_, part) => {
+      const key = index + '-' + part;
+      values.set(key, Buffer.from(id + ' part ' + part));
+      return key;
+    });
+    const hash = createHash('sha256').update(Buffer.concat(parts.map(part => values.get(part)))).digest('hex');
+    entries[id] = { hash, parts };
+  }
+  const batches = [];
+  let tamper = false;
+  let retried = false;
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    if (path === '/account/sync') return json({ version: 'saved', entries });
+    assert.equal(path, '/account/sync/read');
+    const { ids } = JSON.parse(options.body);
+    batches.push(ids);
+    if (!retried && ids.length === 3) {
+      retried = true;
+      return json({ error: 'transient storage failure' }, 503);
+    }
+    return json({ parts: ids.map(id => !tamper || id !== '2-1' ?
+      values.get(id).toString('base64') : Buffer.from('changed').toString('base64')) });
+  });
+  let applied;
+  let state;
+  const progress = [];
+  const controller = createSync({
+    owner, capture: () => new Map(), apply(edits) { applied = edits; },
+    getBase() {}, saveBase() {}, canSync: () => true, prepare() {},
+    report(next) { state = next; if (next.downloadProgress) progress.push(next.downloadProgress); }
+  });
+  await controller.sync();
+  assert.deepEqual(batches.map(batch => batch.length), [8, 3, 3]);
+  assert.deepEqual(batches[1], batches[2]);
+  assert.deepEqual(progress, [
+    { completed: 0, total: 11 }, { completed: 8, total: 11 }, { completed: 11, total: 11 }
+  ]);
+  assert.equal(state.downloadProgress, undefined);
+  assert.equal(applied.size, 3);
+  assert.equal(applied.get('tide:sample-2').next, 'tide:sample-2 part 0tide:sample-2 part 1');
+  tamper = true;
+  applied = undefined;
+  await controller.sync();
+  assert.equal(applied, undefined);
+  assert.match(state.message, /could not be verified/);
 });
 
 test('first sync retries transient part writes once and keeps the error visible after a passive check', async t => {

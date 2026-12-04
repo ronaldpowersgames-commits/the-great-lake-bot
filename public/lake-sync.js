@@ -13,6 +13,28 @@
     return btoa(binary);
   }
 
+  function decodePart(value) {
+    if (typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(value);
+    const binary = atob(value);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  }
+
+  function* batchesForDownload(downloads) {
+    let batch = [];
+    for (const [id, ref] of downloads) {
+      for (const [index, partId] of ref.parts.entries()) {
+        batch.push({ id, hash: ref.hash, partId, last: index + 1 === ref.parts.length });
+        if (batch.length === batchSize) {
+          yield batch;
+          batch = [];
+        }
+      }
+    }
+    if (batch.length) yield batch;
+  }
+
   function plan(local, remote, base, choices = new Map()) {
     const conflicts = [];
     const decisions = [];
@@ -43,6 +65,7 @@
     let paused = false;
     let lastSync;
     let activationFailure;
+    let downloadProgress;
     const choices = new Map();
     let conflicts = [];
     const transfers = new Map();
@@ -64,18 +87,17 @@
       return response.json();
     };
 
-    async function writeParts(parts) {
-      const body = { parts };
+    async function requestParts(path, body) {
       try {
-        await request('/parts', body);
+        return await request(path, body);
       } catch (error) {
         const retryable = [502, 503, 504].includes(error.status) ||
           ['TypeError', 'AbortError', 'TimeoutError'].includes(error.name);
         if (!retryable) throw error;
-        // Part writes are idempotent when the same IDs and bytes are reused.
+        // Reads can repeat the same IDs. Part writes accept a retry with identical data.
         await new Promise(resolve => setTimeout(resolve, 400));
         if (paused || !canSync()) throw error;
-        await request('/parts', body);
+        return request(path, body);
       }
     }
 
@@ -92,26 +114,44 @@
           const offset = (i + j) * partSize;
           return { id: partId, data: encode(bytes.subarray(offset, offset + partSize)) };
         });
-        await writeParts(parts);
+        await requestParts('/parts', { parts });
         part.sent = i + parts.length;
       }
       return { hash: entry.hash, parts: part.parts };
     }
 
-    async function download(ref) {
-      const chunks = [];
-      for (let i = 0; i < ref.parts.length; i += batchSize) {
-        const { parts } = await request('/read', { ids: ref.parts.slice(i, i + batchSize) });
-        for (const value of parts) chunks.push(Uint8Array.from(atob(value), character => character.charCodeAt(0)));
+    async function download(downloads, local, edits) {
+      if (!downloads.size) return true;
+      let total = 0;
+      for (const ref of downloads.values()) total += ref.parts.length;
+      downloadProgress = { completed: 0, total };
+      status();
+
+      // A batch can contain parts from several entries. Verify each entry before staging its edit.
+      let chunks = [];
+      for (const batch of batchesForDownload(downloads)) {
+        if (paused || !canSync()) return false;
+        const { parts } = await requestParts('/read', { ids: batch.map(({ partId }) => partId) });
+        if (!Array.isArray(parts) || parts.length !== batch.length || parts.some(value => typeof value !== 'string')) {
+          throw new Error('A synced item could not be verified. Your local data was kept.');
+        }
+        for (const [index, { id, hash, last }] of batch.entries()) {
+          chunks.push(decodePart(parts[index]));
+          if (!last) continue;
+          const bytes = new Uint8Array(await new Blob(chunks).arrayBuffer());
+          if (await hashValue(bytes) !== hash) throw new Error('A synced item could not be verified. Your local data was kept.');
+          edits.set(id, { previous: local.get(id)?.value ?? null, next: decoder.decode(bytes) });
+          chunks = [];
+        }
+        downloadProgress = { completed: downloadProgress.completed + batch.length, total };
+        status();
       }
-      const bytes = new Uint8Array(await new Blob(chunks).arrayBuffer());
-      if (await hashValue(bytes) !== ref.hash) throw new Error('A synced item could not be verified. Your local data was kept.');
-      return decoder.decode(bytes);
+      return true;
     }
 
     function status(message) {
       const failure = !busy && !enabled && !paused ? activationFailure : undefined;
-      report({ ready, enabled, paused, busy, message: message || failure, conflicts, choices, lastSync });
+      report({ ready, enabled, paused, busy, message: message || failure, conflicts, choices, lastSync, downloadProgress });
     }
 
     async function reconcile(activate) {
@@ -130,15 +170,19 @@
       if (conflicts.length && !result.decisions.length) return;
       const next = { ...remote.entries };
       const edits = new Map();
+      const downloads = new Map();
       let publish = !enabled;
       for (const [id, side] of result.decisions) {
         if (side === 'local') {
           next[id] = local.has(id) ? await upload(id, local.get(id)) : null;
           publish = true;
+        } else if (remote.entries[id]) {
+          downloads.set(id, remote.entries[id]);
         } else {
-          edits.set(id, { previous: local.get(id)?.value ?? null, next: remote.entries[id] ? await download(remote.entries[id]) : null });
+          edits.set(id, { previous: local.get(id)?.value ?? null, next: null });
         }
       }
+      if (!await download(downloads, local, edits)) return;
       if (paused || !canSync()) return;
       if (publish) {
         try {
@@ -183,6 +227,7 @@
           activationFailure = message;
         }
       } finally {
+        downloadProgress = undefined;
         busy = false;
         status(message);
       }
