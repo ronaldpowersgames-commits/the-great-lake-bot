@@ -149,8 +149,32 @@
     ['🔍','Get feedback on a sketch','Ask me to share a sketch and tell you what I wanted it to do. Point out one thing working and one specific adjustment I can try.'],
     ['📒','Build a drawing project','Help me shape a recurring interest into a sketchbook series, comic or illustration project. Set a small first milestone and one skill to practice along the way.']
   ]});
-  const ordered=['Writer','Music','Drawing','Hypnotist','Social','SWIM','Still Waters','Internal','Podcast Style','Parent','Learn']
+  types.push({name:'WORK',icon:'💼',prompts:[
+    ['🧭','Career Coach','Start Career Coach','career-coach-start'],
+    ['🔎','Hidden Strengths','Ask me about an ordinary problem I handled well. Look at what I noticed and did, then use another example to test which skills might transfer to other work. Ask one question at a time.'],
+    ['⚡','Work Fit','Help me find what gives me energy at work and what drains it. Start with one specific moment from a recent workday and explore whether the task, team, or conditions mattered most.'],
+    ['🗺️','Explore Roles','Help me find one adjacent role and one less obvious career possibility. Use examples I have shared or ask for one first. Explain what each job is like on an ordinary day and what I would need to verify.'],
+    ['🧪','Test a Career','Help me try a small piece of a career I am curious about. Define a low-cost experiment I can do this week, what it will teach me, and what result would change my mind.'],
+    ['⚖️','Stay or Go','Help me compare staying, changing my role or employer, and leaving. Ask one question about my biggest constraint, then help me identify which conditions would make each choice realistic.']
+  ],more:[
+    ['📄','Résumé Tune-Up','Help me tailor my résumé to a role. Ask for the job description and relevant experience. Draft accomplishment bullets from evidence I supply and leave any missing numbers for me to verify.'],
+    ['🎙️','Mock Interview','Ask what role I am interviewing for, then give me one realistic question at a time. Wait for my reply and give specific feedback plus a chance to try again.'],
+    ['🤝','Networking Note','Help me write a short note requesting an informational conversation. Ask who I am contacting and what I want to learn, then draft a specific and easy-to-answer request.'],
+    ['💬','Work Conversation','Help me prepare for a difficult workplace conversation. Clarify what happened and the outcome I want, then offer a concrete opening and a response to likely pushback.'],
+    ['📈','Ask for a Raise','Help me prepare a compensation conversation. Start with a recent contribution I can substantiate, then help me assemble the evidence, phrase my ask, and prepare for a few possible responses.'],
+    ['📋','Compare Offers','Help me compare job offers on scope, compensation, working conditions, growth, and personal priorities. Ask which trade-off matters most and flag any missing terms I should clarify.']
+  ]});
+  const ordered=['Writer','Music','Drawing','Hypnotist','Social','SWIM','Still Waters','Internal','Podcast Style','Parent','Learn','WORK']
     .map(name=>name==='SWIM'?swim:types.find(type=>type.name===name));
+  const coachingPrompts=[
+    ['🧭','Coach Me','Help me choose a useful focus for this session.', 'coach-start'],
+    ['🎯','Clarify a Goal','Help me turn something I want into a clear goal and a way to recognize progress.', 'coach-start'],
+    ['🛠️','Practice a Skill','Help me choose a small practice exercise for a skill I want to build, then give feedback on my attempt.', 'coach-start'],
+    ['🧪','Test an Assumption','Help me identify an assumption I am making and choose a low-cost way to check it.', 'coach-start'],
+    ['👣','Plan a Next Step','Help me choose one manageable step, anticipate the main obstacle, and decide when to check back.', 'coach-start'],
+    ['🔎','Lost & Found','Help me retrace what happened to an item I misplaced.', 'lost-found-start']
+  ];
+  ordered.forEach(type=>{type.coaching=coachingPrompts;});
   if(typeof module!=='undefined' && module.exports)module.exports=ordered;
   else root.LakePromptTypes=ordered;
 })(typeof window==='undefined'?globalThis:window);

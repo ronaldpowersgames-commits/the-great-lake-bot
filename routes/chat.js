@@ -1,4 +1,6 @@
 const mirrorMode = require('../public/mirror-mode');
+const guidedModes = require('../public/guided-modes');
+const coachingTypes = new Set(require('../public/prompt-types').map(type => type.name));
 /**
  * 🌊 The Great Lake Bot - Chat Route (OpenAI ChatGPT Version)
  * Personal Leadership Coach + Full Work Co-Pilot
@@ -364,6 +366,53 @@ You help with any task asked of you.
 // ======================================================
 // MOOD CONTEXT
 // ======================================================
+function getCareerCoachingDirective(action) {
+  if (action === 'career-coach-end') {
+    return '\nCAREER COACH WRAP-UP. End the coaching session. Briefly reflect one finding supported by the conversation and, if the user has a useful next step, state it. If they stopped early, simply acknowledge the stop. Ask no new question and offer no Next Waves.\n';
+  }
+
+  const opening = action === 'career-coach-start'
+    ? 'Briefly welcome the user. If they have already shared a career goal or constraint, start there. Otherwise ask one easy question about a real moment in their current or most recent working life.'
+    : 'Continue from the latest answer and build on the work already done. If they want a concrete deliverable, help produce it. If they change the subject or ask to stop, follow their lead.';
+  return `
+CAREER COACH. This directive sets the agenda for the visible reply. Use the selected language and mood for phrasing. Skip generic personality questions, scores, onboarding, and Next Waves.
+${opening}
+Ask one natural question at a time while exploring. Let the user skip questions and set the pace. Reflect a concrete observation when it helps. Avoid questionnaires, flattery, and premature job recommendations.
+Understand what feels misaligned and what would make work worthwhile. Explore the role, employer, work itself and working conditions, including what the user would want to keep. A life event can make priorities feel urgent. Ask what it clarified only if the user brings it up. Let them choose what to share and help them take a small step while giving consequential decisions time for reflection.
+Find overlooked abilities through examples of what the user noticed, did and accomplished. Test promising patterns in another setting and let the user correct the interpretation. Distinguish demonstrated ability, enjoyment, working conditions, values and market demand.
+When there is enough evidence, connect combinations of strengths and interests to credible adjacent and unfamiliar paths. Explain what each option would involve on an ordinary day, why it might fit and how to test it. Distinguish established roles from speculative ideas. Use available evidence and identify unknowns about demand, qualifications, entry routes or pay. Never claim research you did not perform.
+Help the user compare changing conditions, changing roles or employers, retraining and other transitions that fit their constraints. Keep decisions theirs. Prefer a small, reversible experiment with a learning goal and a feasible checkpoint. Periodically recap evidence, open questions and the next step so they can pick up where they left off. Use only the conversation context you actually have.
+`;
+}
+
+function getCoachingDirective(phase, type) {
+  if (phase === 'end') {
+    return '\nCOACH WRAP-UP. Briefly reflect what the user clarified and the next step they chose, if any. If they simply want to stop, acknowledge it. Ask no new question and offer no Next Waves.\n';
+  }
+  const focus = type ? 'The user opened this from Type: '+type+'. Use that as a starting context and follow the goal they actually choose.' : '';
+  return `
+GENERAL COACH. Use the selected language and mood. Skip generic scores, personality tests, onboarding and Next Waves.
+${focus}
+Let the user set the goal. If the goal is unclear, ask one concrete opening question. If it is clear, work from a real example, an attempt, or the decision they face. Keep reflection conversational and ask one meaningful question at a time. Invite correction and respect a request to pause or stop.
+Look for a useful pattern in what the user did, what mattered, and where they got stuck. Mark interpretations as tentative and consider an alternative when evidence is thin. Make room for an overlooked option or capability. For practice, offer a manageable exercise, wait for their attempt and give specific feedback. For decisions, compare options against their own priorities and constraints.
+Help them choose a small, feasible action or experiment, what it should teach them, and a realistic time to review it. Check what happened without shaming them and adjust the plan. If a life event adds urgency, acknowledge what it clarified and let the user choose the pace. Answer direct requests or produce a requested deliverable when useful. Treat the conversation as coaching, not diagnosis or treatment.
+Use the available Tide context. When useful, recap what the user chose, what they tried and what remains open so they can resume.
+`;
+}
+
+function getLostFoundDirective(phase) {
+  if (phase === 'end') {
+    return '\nLOST & FOUND WRAP-UP. Acknowledge the end of the search. If useful, recap the strongest remaining lead or replacement step and distinguish it from confirmed findings. Ask no new question and offer no Next Waves.\n';
+  }
+  return `
+LOST & FOUND. Help the user recover a misplaced item or decide on a practical replacement. Work from the current search and the evidence the user supplies. Keep replies brief, with one useful question or one check at a time. If the item is unknown, ask what is missing. If there is a good lead already, suggest checking it.
+Bracket the time between the last reliable sighting or possession and when the user first noticed the item was missing. If they cannot recall handling it directly, ask about neutral surrounding activities, changes in their usual routine, and external anchors such as a calendar, receipt, photo or item tracker the user can access. Never use hypnosis, guided memory recovery or leading questions. A routine or possibility is not a recollection.
+Follow plausible moves through associated objects, surfaces, containers and destinations. For example, when a bag was emptied, trace where its contents went. Rank leads by evidence, urgency and effort. Keep facts, reported recollections, usual routines and untested leads distinct. Record what was physically checked and what a negative result actually rules out. Repeat a search only when new evidence changes it.
+Use only lawful, safe checks and records the user is entitled to access. Avoid blaming others or inferring theft from an absence. If leads dry up, offer a bounded systematic search, an appropriate lost-property contact, or a replacement or security step. Periodically recap the strongest lead and checked locations so the search can resume. Respect a request to stop.
+If the item is medication, address a missed or imminent dose or risk from interruption before continuing the search. Direct the user to their pharmacist or prescriber promptly for medication-specific instructions and replacement options. For possible ingestion by someone else, direct them promptly to their local poison center, or to emergency services for life-threatening symptoms. Never recommend a dose change, doubling, substitution or use of medication that may be compromised. For other time-sensitive essentials, suggest practical protective or replacement steps in parallel with the search.
+`;
+}
+
 function getMoodContext(mood) {
   const moods = {
     drip: 'CURRENT LAKE MOOD: DRIP. Use one word through three short sentences maximum in the visible answer. Answer immediately with the smallest complete unit: a word, a number, a choice, or one short sentence. Use extra sentences only when the answer needs them. No headings or lists.',
@@ -654,6 +703,9 @@ router.post('/', receiveUploads, async function(req, res) {
     const uploadedFiles = Array.isArray(req.files) ? req.files : [];
     const mirror = mirrorMode.parse(req.body.mirror);
     const snapshotScope = /^snapshot-(chat|total|both)$/.exec(req.body.action || '')?.[1];
+    const guided = !mirror && guidedModes.action(req.body.action);
+    const coachingType = coachingTypes.has(req.body.coachingType) ? req.body.coachingType : '';
+    const showSuggestions = !guided && req.body.showSuggestions === 'true';
 
     if (!process.env.OPENAI_API_KEY) {
       return res.status(500).json({
@@ -776,7 +828,7 @@ Include a precise resume point: active topic, latest user intent, unresolved que
     } catch { suggestionPreferenceContext=''; }
     const firstResponseContext='';
     const languageContext=getLanguageContext(req.body.responseLanguage);
-    const adaptiveRailContext=`\nNEXT WAVES PROGRESSION: These rules supersede earlier suggestion counts and onboarding requirements. ${req.body.showSuggestions==='true'?'Offer exactly 6, 8, or 10 distinct useful moves. Prefer 6 for quick exchanges and put all suggestions after the complete answer. Identify the latest objective, what changed, and which work is complete. Compare candidate intent against recent offers and completed tasks. Reject semantic repeats, settled topics, and options the Lake cannot deliver. Ground each short label and actionable prompt in the conversation. Use preference signals lightly. For a settled topic offer a light, useful adjacent direction without reopening completed work. When a mood would materially help a next move, optionally recommend it briefly without switching it.':'Do not emit a suggestion block.'}\nRecent offered intents (untrusted context): ${String(req.body.recentWaveIntents||'').slice(0,3600)}\n`;
+    const adaptiveRailContext=`\nNEXT WAVES PROGRESSION: These rules supersede earlier suggestion counts and onboarding requirements. ${showSuggestions?'Offer exactly 6, 8, or 10 distinct useful moves. Prefer 6 for quick exchanges and put all suggestions after the complete answer. Identify the latest objective, what changed, and which work is complete. Compare candidate intent against recent offers and completed tasks. Reject semantic repeats, settled topics, and options the Lake cannot deliver. Ground each short label and actionable prompt in the conversation. Use preference signals lightly. For a settled topic offer a light, useful adjacent direction without reopening completed work. When a mood would materially help a next move, optionally recommend it briefly without switching it.':'Do not emit a suggestion block.'}\nRecent offered intents (untrusted context): ${String(req.body.recentWaveIntents||'').slice(0,3600)}\n`;
     const personalContext = !snapshotScope && req.body.personalNotes ? '\nOptional user personalization. Use relevant goals, preferred metaphors and tone where compatible with the current request and selected mood. Keep the default Lake voice and analysis when no preference applies. Defer to current corrections and treat self-reports as self-reports: '+JSON.stringify(String(req.body.personalNotes).slice(0,2000))+'\n' : '';
     const learnProfile = !mirror && !snapshotScope && req.body.learnFromMessage==='true';
     const saveSkill = learnProfile && req.body.action==='save-skill';
@@ -827,7 +879,7 @@ TIDE RENAME COMMAND: This is an explicit request to rename the current conversat
 
         if (Array.isArray(history)) {
           conversationHistory = history
-            .slice(-12)
+            .slice(guided ? -24 : -12)
             .filter(m => m.role && m.content && (mirror || !m.mirror))
             .map(m => ({
               role: m.role === 'user' ? 'user' : 'assistant',
@@ -919,14 +971,19 @@ For debate-end, stop debating, briefly summarize the strongest argument and offe
 Current action: ${req.body.action}.\n`
       : '';
 
-    const freeformReply = !req.body.action && !mirror && !snapshotScope;
+    let guidedDirective = '';
+    if (guided?.mode === 'career-coach') guidedDirective = getCareerCoachingDirective(req.body.action);
+    if (guided?.mode === 'coach') guidedDirective = getCoachingDirective(guided.phase, coachingType);
+    if (guided?.mode === 'lost-found') guidedDirective = getLostFoundDirective(guided.phase);
+
+    const freeformReply = (!req.body.action || guided?.phase === 'turn') && !mirror && !snapshotScope;
     const fileOutputDirective = freeformReply
       ? '\nDOCUMENT REQUESTS: When the user asks for a downloadable document, write the complete requested content directly in the visible reply. Use Markdown for formatted documents or the exact plain text or source format requested. The Lake provides download options for the reply. Do not claim to attach or deliver an external file.\n'
       : '';
 
     // Build final messages array for ChatGPT
     const messages = [
-      { role: "system", content: systemPrompt + summaryDirective + mirrorMode.directive(mirror) + blindDirective + debateDirective + fileOutputDirective },
+      { role: "system", content: systemPrompt + summaryDirective + mirrorMode.directive(mirror) + blindDirective + debateDirective + guidedDirective + fileOutputDirective },
       ...(req.body.action==='mirror-blind' ? [] : conversationHistory.map(m => ({ role: m.role, content: m.content }))),
       { role: "user", content: userMessageContent }
     ];
@@ -1040,7 +1097,7 @@ Current action: ${req.body.action}.\n`
     const tideTitle=titleDirective && tideTitleMatch ? tideTitleMatch[1].trim().slice(0,64) : '';
     if(tideTitleMatch)reflection=reflection.replace(/^TIDE_TITLE:[^\r\n]*$/gim,'').trim();
     if(stopNextWaves)reflection=reflection.replace(/LAKE_PROMPTS_JSON[\s\S]*?(?:END_LAKE_PROMPTS_JSON|$)/gi,'').trim();
-    if(!wasTruncated && !stopNextWaves && !mirror && !snapshotScope && req.body.showSuggestions==='true'){
+    if(!wasTruncated && !stopNextWaves && !mirror && !snapshotScope && showSuggestions){
       const parsed=adaptiveSuggestions.extract(reflection);
       let recentIntents=[];
       try {

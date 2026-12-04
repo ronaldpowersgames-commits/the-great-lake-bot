@@ -13,6 +13,7 @@ function browserContext() {
   const context = vm.createContext({
     console, FormData, File, Blob, Date, atob, TextDecoder, crypto:require('node:crypto').webcrypto,
     LakeMirror: require('../public/mirror-mode'),
+    LakeGuidedModes: require('../public/guided-modes'),
     LakeTranscriptReview: require('../public/transcript-review'),
     LakeMeetingMemory: require('../public/meeting-memory'),
     LakeMemoryAnchors: require('../public/memory-anchors'),
@@ -503,6 +504,152 @@ test('structured chat actions reject truncated output without a freeform retry',
   assert.equal(requests.length, 1);
 });
 
+test('Career Coach starts from WORK, persists per Tide, and ends without consuming a draft', async () => {
+  const context=browserContext();
+  const input=context.document.getElementById('lakeInput');
+  input.value='A draft for later';
+  vm.runInContext(`chatHistory=[
+    {role:'user',content:'Discuss a source',attachments:[{name:'prior.txt',type:'text/plain',data:'data:text/plain;base64,dGVzdA=='}]},
+    {role:'user',content:'Mirror',mirror:{mode:'lab',control:'start',runId:'one'}},
+    {role:'assistant',content:'A simulated reply',mirror:{mode:'lab',control:'start',runId:'one'}}
+  ]; selectedFiles=[new File(['held draft file'],'draft.txt',{type:'text/plain'})];`,context);
+  await context.startGuidedMode('career-coach');
+  assert.equal(context.sent.get('action'),'career-coach-start');
+  assert.equal(context.sent.get('mirror'),null);
+  assert.equal(context.sent.get('showSuggestions'),'false');
+  assert.equal(context.sent.getAll('file').length,0);
+  assert.equal(input.value,'A draft for later');
+  assert.equal(vm.runInContext('selectedFiles.length',context),1);
+  assert.equal(context.document.getElementById('guidedModeControls').hidden,false);
+  assert.equal(JSON.parse(context.sent.get('history')).some(message=>message.content==='A simulated reply'),false);
+
+  vm.runInContext('selectedFiles=[]; chatHistory=JSON.parse(JSON.stringify(chatHistory));',context);
+  input.value='I want more time to solve problems.';
+  await context.sendWave();
+  assert.equal(context.sent.get('action'),'career-coach-turn');
+  assert.equal(context.sent.get('message'),'I want more time to solve problems.');
+
+  input.value='Keep this draft too';
+  await context.endGuidedMode();
+  assert.equal(context.sent.get('action'),'career-coach-end');
+  assert.equal(input.value,'Keep this draft too');
+  assert.equal(context.document.getElementById('guidedModeControls').hidden,true);
+  await context.sendWave();
+  assert.equal(context.sent.get('action'),null);
+  assert.equal(context.sent.get('mirror'),null);
+  assert.equal(context.sent.get('showSuggestions'),'true');
+
+  input.value='Start Career Coach';
+  await context.sendWave();
+  assert.equal(context.sent.get('action'),'career-coach-start');
+  input.value='Debate me: Remote work';
+  await context.sendWave();
+  assert.equal(context.sent.get('action'),'debate-start');
+  assert.equal(context.document.getElementById('guidedModeControls').hidden,true);
+  assert.equal(context.document.getElementById('debateControls').hidden,false);
+  vm.runInContext('chatHistory=[];',context);
+  assert.equal(vm.runInContext('LakeGuidedModes.active(chatHistory)',context),null);
+});
+
+test('the Career Coach directive is scoped to coaching requests and suppresses Next Waves', async () => {
+  const {handler,requests}=routeContext();
+  const history=Array.from({length:28},(_,index)=>({role:'user',content:'Work example '+index}));
+  const start={message:'Help me explore my next career',action:'career-coach-start',showSuggestions:'true'};
+  async function send(body) {
+    await handler({body:{...body,history},files:[]},{json(){},status(){return this;}});
+    return requests.at(-1).messages;
+  }
+
+  const startMessages=await send(start);
+  assert.equal(requests.length,1);
+  assert.equal(startMessages.length,26);
+  assert.equal(startMessages[1].content,'Work example 4');
+  assert.match(startMessages[0].content,/CAREER COACH\. This directive sets the agenda/);
+  assert.match(startMessages[0].content,/Ask one natural question at a time/);
+  assert.match(startMessages[0].content,/A life event can make priorities feel urgent/);
+  assert.match(startMessages[0].content,/small, reversible experiment/);
+  assert.match(startMessages[0].content,/Do not emit a suggestion block/);
+
+  const turnMessages=await send({message:'I liked training new hires',action:'career-coach-turn'});
+  assert.match(turnMessages[0].content,/Continue from the latest answer/);
+
+  const endMessages=await send({message:'End coaching',action:'career-coach-end'});
+  assert.match(endMessages[0].content,/CAREER COACH WRAP-UP/);
+  assert.doesNotMatch(endMessages[0].content,/Ask one natural question at a time while exploring/);
+
+  const regularMessages=await send({message:'Help edit this résumé'});
+  assert.equal(regularMessages.length,14);
+  assert.doesNotMatch(regularMessages[0].content,/CAREER COACH/);
+});
+
+test('guided slash shortcuts retain their topic and let the user switch or end modes', async () => {
+  const context=browserContext();
+  const input=context.document.getElementById('lakeInput');
+  async function send(text) {
+    input.value=text;
+    await context.sendWave();
+    return context.sent;
+  }
+  for(const name of ['work','coach','lostfound'])assert.equal(context.reservedComposerCommand(name),true);
+  assert.equal((await send('/work')).get('action'),'career-coach-start');
+  let body=await send('/coach Help me finish my short story');
+  assert.equal(body.get('action'),'coach-start');
+  assert.equal(body.get('message'),'Help me finish my short story');
+  assert.equal((await send('The ending feels rushed')).get('action'),'coach-turn');
+
+  await context.startGuidedMode('coach',{type:'Writer',prompt:'Help me practice dialogue.',label:'Practice a Skill'});
+  body=await send('Here is my draft');
+  assert.equal(body.get('action'),'coach-turn');
+  assert.equal(body.get('coachingType'),'Writer');
+  body=await send('/lostfound my bike key');
+  assert.equal(body.get('action'),'lost-found-start');
+  assert.equal(body.get('message'),'my bike key');
+  assert.equal(body.get('coachingType'),null);
+  assert.equal((await send('I checked the hallway')).get('action'),'lost-found-turn');
+  assert.equal((await send('End search')).get('action'),'lost-found-end');
+  assert.equal((await send('Help me finish my story')).get('action'),null);
+});
+
+test('general Coach and Lost & Found send distinct, evidence-based model instructions', async () => {
+  const {handler,requests}=routeContext();
+  async function send(action,coachingType='') {
+    await handler({body:{message:'I need some help',action,coachingType,showSuggestions:'true'},files:[]},
+      {json(){},status(){return this;}});
+    return requests.at(-1).messages[0].content;
+  }
+  const coach=await send('coach-start','Writer');
+  assert.match(coach,/GENERAL COACH/);
+  assert.match(coach,/opened this from Type: Writer/);
+  assert.match(coach,/ask one meaningful question at a time/);
+  assert.doesNotMatch(await send('coach-turn','Injected unrecognized type'),/Injected unrecognized type/);
+  const lost=await send('lost-found-turn');
+  assert.match(lost,/LOST & FOUND/);
+  assert.match(lost,/last reliable sighting/);
+  assert.match(lost,/Never use hypnosis, guided memory recovery or leading questions/);
+  assert.match(lost,/pharmacist or prescriber promptly/);
+  assert.match(lost,/Never recommend a dose change/);
+  assert.doesNotMatch(lost,/opened this from Type:/);
+  assert.match(await send('lost-found-end'),/LOST & FOUND WRAP-UP/);
+  assert.equal(requests.length,4);
+});
+
+test('a guided follow-up continues a requested document without adding Next Waves', async () => {
+  const first = '# Practice plan\n\nStart with one exercise.\nUnfinished line';
+  const rest = '\n\n## Review\nTry the exercise and record what you learned.';
+  const {handler,requests}=routeContext(args => args.max_completion_tokens === 6000
+    ? {message:{content:first},finish_reason:'length'}
+    : {message:{content:rest},finish_reason:'stop'});
+  let result;
+  await handler({body:{message:'Write my full coaching plan as a PDF',action:'coach-turn',showSuggestions:'true'},files:[]},
+    {json(value){result=value;},status(){return this;}});
+  assert.equal(requests.length,2);
+  assert.match(requests[1].messages[0].content,/GENERAL COACH/);
+  assert.match(requests[1].messages[0].content,/DOCUMENT REQUESTS/);
+  assert.match(requests[1].messages[0].content,/Do not emit a suggestion block/);
+  assert.equal(result.reflection,'# Practice plan\n\nStart with one exercise.'+rest);
+  assert.equal(result.replyIncomplete,undefined);
+});
+
 test('ordinary replies validate Captain evidence and route explicit introductions to Crew review', async () => {
   const message = 'I prefer written agendas. My teammate Jamie Vale owns the calendar.';
   const candidates = [
@@ -773,11 +920,19 @@ test('interaction analysis invites contextual clarification while respecting evi
 
 test('prompt Types include twelve choices and a usage guide, with grounded specialist and subtext guidance', async () => {
   const types=require('../public/prompt-types');
-  assert.equal(types.length,11);
+  assert.equal(types.length,12);
+  const work=types.find(type=>type.name==='WORK');
+  assert.equal(work.prompts.length,6);
+  assert.equal(work.more.length,6);
+  for(const type of types){
+    assert.equal(type.coaching.length,6);
+    assert.deepEqual(type.coaching.map(prompt=>prompt[3]),[...Array(5).fill('coach-start'),'lost-found-start']);
+  }
+  assert.deepEqual(work.prompts[0].slice(1),['Career Coach','Start Career Coach','career-coach-start']);
   assert.deepEqual(types.slice(0,7).map(type=>type.name),['Writer','Music','Drawing','Hypnotist','Social','SWIM','Still Waters']);
   assert.ok(types.find(type=>type.name==='Writer')?.prompts.length);
   assert.ok(types.find(type=>type.name==='Music')?.prompts.length);
-  for(const type of types.filter(type=>!['Drawing','Writer','Music','SWIM'].includes(type.name))) {
+  for(const type of types.filter(type=>!['Drawing','Writer','Music','SWIM','WORK'].includes(type.name))) {
     assert.equal((type.prompts?.length || 6)+type.more.length,12);
     assert.equal(type.more.at(-1)[1],'Use This Type');
     assert.match(type.more.at(-1)[2],/neither resets this chat/);

@@ -1865,6 +1865,8 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
         <button role="menuitem" onclick="createSnapshot('chat')" title="Export this conversation for another AI instance">📋 Chat Snapshot</button>
         <button role="menuitem" onclick="createSnapshot('total')" title="Export this device's context for another AI instance">🗂️ Total Snapshot</button>
         <button role="menuitem" onclick="createSnapshot('both')" title="Export both and explain this conversation's contribution">🔗 Both</button>
+        <button type="button" role="menuitem" onclick="startGuidedMode('coach')">🧭 Coach</button>
+        <button type="button" role="menuitem" onclick="startGuidedMode('lost-found')">🔎 Lost &amp; Found</button>
       </div>
       <div class="transcript-status" id="transcriptStatus" hidden aria-live="polite"></div>
       <div id="mirrorControls" class="mirror-controls" hidden>
@@ -1878,6 +1880,10 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
       <div id="debateControls" class="mirror-controls" hidden>
         <span>⚔️ Debate Me</span>
         <button type="button" onclick="sendWave({action:'debate-end',visibleText:'End debate',requestText:'End the debate and briefly recap the strongest argument and one way to improve it.',reuseAttachments:false,preserveDraft:true})">End debate</button>
+      </div>
+      <div id="guidedModeControls" class="mirror-controls" hidden>
+        <span id="guidedModeStatus" aria-live="polite"></span>
+        <button type="button" id="guidedModeEnd" onclick="endGuidedMode()">End coaching</button>
       </div>
       <div class="input-row">
         <div class="source-menu" id="sourceMenu" hidden></div>
@@ -1997,7 +2003,7 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
     <div class="depths-section crew-modal-field">
       <details class="depths-section">
         <summary>Slash &amp; Emoji Shortcuts</summary>
-        <p>Use /mood to open the mood picker and /w# to insert a Next Wave. Add one custom prompt per line, like /brief = Give me the bottom line. Edit or remove a line to change it, or prefix it with # to disable it.</p>
+        <p>Use /coach to start Coach, /work for Career Coach, /lostfound to find a missing item, /mood for the mood picker, or /w# for a Next Wave. Add one custom prompt per line, like /brief = Give me the bottom line. Edit or remove a line to change it, or prefix it with # to disable it.</p>
         <textarea id="lakeCustomCommands" aria-label="My slash commands" rows="4" maxlength="4000" onchange="localStorage.setItem(storageKey('customPrompts'),this.value)"></textarea>
         <label for="lakeEmojiCommands">My emoji shortcuts</label>
         <textarea id="lakeEmojiCommands" rows="3" maxlength="4000" placeholder="⚡ = /deep&#10;🔒 = /brief" onchange="localStorage.setItem(storageKey('emojiCommands'),this.value)"></textarea>
@@ -2478,8 +2484,9 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
     <div class="help-divider"></div>
     <div class="help-section">
       <div class="help-section-title">🏊 Types</div>
-      <div class="help-item"><span class="help-icon">↔️</span><div class="help-text">Swipe the homepage cards sideways to explore conversation <strong>Types</strong>, then scroll within a Type to reveal its second set of prompts.</div></div>
+      <div class="help-item"><span class="help-icon">↔️</span><div class="help-text">Swipe the homepage cards sideways to explore conversation <strong>Types</strong>, then scroll down within a Type for more prompts and a third group with coaching and Lost &amp; Found.</div></div>
       <div class="help-item"><span class="help-icon">🎯</span><div class="help-text"><strong>Social</strong> reads people and relationships. <strong>Still Waters</strong> supports reflection. <strong>Internal</strong> sharpens decisions and self-knowledge. <strong>Podcast Style</strong> draws out stories. Creative and specialist Types add writing, music, drawing, leadership, and other focused starters.</div></div>
+      <div class="help-item"><span class="help-icon">💼</span><div class="help-text"><strong>WORK</strong> includes <strong>Career Coach</strong> and workplace starters. Type <code>/work</code> to start Career Coach from any Tide. Open <strong>Coach</strong> or <strong>Lost &amp; Found</strong> from Tools or the third prompt group, or type <code>/coach</code> or <code>/lostfound</code>. You can add a topic after a shortcut.</div></div>
     </div>
     <div class="help-divider"></div>
     <div class="help-section">
@@ -2572,6 +2579,7 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
 <!-- TOAST -->
 <div class="toast" id="toast"></div>
 
+<script src="/guided-modes.js"></script>
 <script src="/mirror-mode.js"></script>
 <script src="/session-store.js"></script>
 <script src="/lake-sync.js"></script>
@@ -3146,7 +3154,8 @@ function guideNextWaves(){
 }
 const LAKE_MOOD_CODES={calm:'calm',reg:'calm',default:'calm',shallow:'shallow',splash:'shallow',splashy:'shallow',deep:'analytical',deepdive:'analytical',full:'analytical',stormy:'stormy',storm:'stormy',choppy:'stormy',drip:'drip',drippy:'drip',drop:'drip'};
 function reservedComposerCommand(code){
-  return Object.hasOwn(LAKE_MOOD_CODES,code) || /^(?:w\d*|mood|trigger|untrigger|rename|pdf|post|share|tag)$/.test(code);
+  return Object.hasOwn(LAKE_MOOD_CODES,code) || LakeGuidedModes.fromCommand(code) !== undefined ||
+    /^(?:w\d*|mood|trigger|untrigger|rename|pdf|post|share|tag)$/.test(code);
 }
 function composerCommands(){
   const commands=new Map();
@@ -3155,6 +3164,9 @@ function composerCommands(){
   commands.set('pdf',{label:'Export this Tide as PDF',command:true});
   commands.set('post',{label:'Create a Post Card from the latest Wave',command:true});
   commands.set('share',{label:'Share the latest Wave',command:true});
+  for(const {command,label} of Object.values(LakeGuidedModes.modes)){
+    commands.set(command,{label:'Start '+label,command:true});
+  }
   const custom=(localStorage.getItem(storageKey('customPrompts'))||'').split(/\r?\n/);
   let moodTriggers={};
   try{moodTriggers=JSON.parse(localStorage.getItem(storageKey('moodTriggers'))||'{}')||{};}catch{}
@@ -4166,7 +4178,7 @@ function loadTide(sessionId) {
   renderAdaptiveSuggestions();
   container.scrollTop = container.scrollHeight;
   renderTides();
-  renderMirrorControls();
+  renderConversationControls();
   if (window.innerWidth <= 768 && document.getElementById('dock').classList.contains('open')) toggleDock();
 }
 
@@ -4325,9 +4337,9 @@ function newSession() {
   clearTideOverlays();
   document.getElementById('downloadSnapshotButton').hidden = true;
   currentSessionId = 'session_' + Date.now();
-  renderMirrorControls();
   if(crewSortMode()==='relevance')renderCrew();
   chatHistory      = [];
+  renderConversationControls();
   renderPinnedMessages();
   selectedFiles    = [];
   renderFilePreviews();
@@ -5133,6 +5145,7 @@ const LAKE_MANUAL_PROMPT = `Write a concise practical manual for The Great Lake.
 - Homepage: the top-left wave logo returns home. The floating wave starts Ride a Wave, Splash offers a fact, Riptide asks a question, 📅 Today on the Lake helps plan the day around priorities, blockers and energy, and ♒️ Patterns Across Chats looks for recurring patterns using a sample of saved chats. The 🎤 shortcut below it opens a fresh Lake Voice session on supported browsers. Pick a mood and voice, tap Start talking, and take turns speaking with automatic replies. Tap to interrupt or end the session. The composer microphone supports editable dictation.
 - Debate Me: open the fifth homepage pair, bring a position or let the Lake offer a topic, then test your reasoning in a spirited debate. End debate gives a short debrief.\n- Mirror: open Mirror in the dock or the fifth homepage pair, choose Pure Mirror or Mirror Lab, choose a relationship/context, and confirm examples you authored. The Lake simulates your evidenced communication while you play the other person. Inspect evidence pauses; Resume continues; Break the Mirror debriefs; Exit Mirror returns to normal. Mirror Calibration compares actual examples with generated dialogue. Inside an active Mirror exercise, Blind comparison holds your actual reply on this device while the Lake generates a response from your confirmed examples and a new situation. Choose A or B, then reveal the sources. It is a local comparison, not a validated personality test. Historical replay requires exact attributed lines and marks any move into generated conversation. Fidelity stays unestablished without enough comparison evidence.\n- Moods: Drip gives an immediate minimal answer, Shallow is short and simple, Calm is reflective and digestible, Deep Dive gives careful expanded analysis, and Stormy is candid and decisive. The 🎭 menu lists codes. Use them at either end of a message and the mood stays active until changed. List /drip /drippy /drop, /shallow /splash /splashy, /calm /reg /default, /deep /deepdive /full, and /stormy /storm /choppy. Personalize explains custom triggers, for example /trigger /focus /deep and /untrigger /focus.
 - Next Waves: tap to send, hover or hold to preview, drag into the desktop composer to edit, or type /w followed by a number and choose the matching suggestion to insert the full prompt. Settings → Slash Commands lets you create, edit, disable or remove personal prompt shortcuts. /mood opens the mood picker. The desktop wheel scrolls the rail sideways. Explain collapsible reply sections and message actions.
+- Guided tools: choose Career Coach from Type: WORK or type /work. Start general Coach or Lost & Found from Tools, the third prompt group under any Type, or /coach and /lostfound. A topic can follow a shortcut. Coach and Career Coach use one question at a time. Lost & Found retraces a missing item's likely path. End coaching or End search wraps up the active mode.
 - Creative tools: Writer, Music and Drawing Types offer starters and practice. Relevant chord replies can offer Play chords. Hotkeys can make a song, written piece, drawing concept, voluntary hypnosis script or other remix directly in the chat. Make Something From This opens a separate creative branch that draws on bounded text excerpts from the source chat.
 - Cover attachments, whole-transcript workflows, Crew and memory controls, Past Tides and Recovery, and adding the app from a mobile browser to the Home Screen. For transcripts, mention text-based PDFs as an option when preserving the readable layout helps, and numbered TXT or a split ZIP when exact text coverage matters. Explain Backup ZIP, password-protected backup and Restore backup from file. Keep the guide focused on functionality. Do not start an onboarding question or personal analysis.`;
 
@@ -6223,18 +6236,26 @@ function debateIsActive(){
   for(let index=chatHistory.length-1;index>=0;index--){
     const message=chatHistory[index];
     if(message.role!=='user')continue;
-    if(message.action==='debate-end')return false;
+    if(message.action==='debate-end' || LakeGuidedModes.action(message.action)?.phase==='start')return false;
     if(message.action==='debate-start')return true;
   }
   return false;
 }
-function renderMirrorControls(){
+function renderConversationControls(){
   const state=mirrorState();
   const controls=document.getElementById('mirrorControls');
   if(!controls)return;
   controls.hidden=!state || state.control==='exit' || state.control==='break';
   const debateControls=document.getElementById('debateControls');
   if(debateControls)debateControls.hidden=!controls.hidden || !debateIsActive();
+  const active=LakeGuidedModes.active(chatHistory);
+  const guidedControls=document.getElementById('guidedModeControls');
+  guidedControls.hidden=!active;
+  if(active){
+    const mode=LakeGuidedModes.modes[active.mode];
+    document.getElementById('guidedModeStatus').textContent=mode.icon+' '+mode.label+(active.type?' · '+active.type:'');
+    document.getElementById('guidedModeEnd').textContent=mode.endLabel;
+  }
   document.getElementById('mirrorStatus').textContent=state
     ? '🪞 '+(state.mode==='lab'?'Mirror Lab':'Pure Mirror')+' · '+state.context+' · '+(state.control==='check'?'paused':'simulation') : '';
 }
@@ -6267,6 +6288,25 @@ function sendMirrorControl(control){
     exit:'Exit Mirror and return to normal Lake conversation.'};
   return sendWave({visibleText:{check:'Mirror Check',resume:'Resume Mirror',break:'Break the Mirror',exit:'Exit Mirror'}[control],
     requestText:prompts[control],mirror:{...state,control},preserveDraft:true,reuseAttachments:false});
+}
+
+function startGuidedMode(mode, {type, prompt, label}={}){
+  closeSnapshotMenu();
+  const entry=LakeGuidedModes.modes[mode];
+  return sendWave({
+    action:mode+'-start',
+    coachingType:mode==='coach'?type:undefined,
+    visibleText:entry.icon+' '+(label || entry.label)+(type && mode==='coach'?' · '+type:''),
+    requestText:prompt || entry.opening,
+    preserveDraft:true
+  });
+}
+function endGuidedMode(){
+  const active=LakeGuidedModes.active(chatHistory);
+  if(!active)return;
+  const entry=LakeGuidedModes.modes[active.mode];
+  return sendWave({action:active.mode+'-end',coachingType:active.type,visibleText:entry.endLabel,
+    requestText:entry.endLabel,preserveDraft:true});
 }
 
 function summarizeTide(prompt) {
@@ -6566,7 +6606,7 @@ async function sendWave(options = {}) {
   }
   const resolveMood=match=>{
     const code=match?.[1].toLowerCase();
-    const custom=Object.hasOwn(triggers,code)?triggers[code]:undefined;
+    const custom=!LakeGuidedModes.fromCommand(code) && Object.hasOwn(triggers,code)?triggers[code]:undefined;
     return builtInMood(code) || (Object.values(aliases).includes(custom)?custom:undefined);
   };
   const first=text.match(/^\/([a-z][a-z0-9-]*)(?=\s|$)/i);
@@ -6578,7 +6618,9 @@ async function sendWave(options = {}) {
     text=(text.slice(0,moodCommand.index)+text.slice(moodCommand.index+moodCommand[0].length)).trim();
     if(!text){if(options.requestText==null)input.value='';return;}
   }
-  if(options.requestText==null){
+  const guidedShortcut=options.requestText==null && !options.action && text.match(/^\/([a-z]+)(?:\s+([\s\S]+))?$/i);
+  const shortcutMode=LakeGuidedModes.fromCommand(guidedShortcut?.[1]?.toLowerCase());
+  if(options.requestText==null && !shortcutMode){
     if(/(?:^|\s)\/[a-z][a-z0-9-]*(?=\s|$)/i.test(text)){
       const commands=composerCommands();
       const pieces=[];
@@ -6589,7 +6631,7 @@ async function sendWave(options = {}) {
           showToast('/'+match[2]+' is unavailable for this reply. Choose a visible Next Wave.');
           return;
         }
-        if(!item)continue;
+        if(!item?.prompt)continue;
         const before=text.slice(cursor,match.index).trim();
         if(before)pieces.push(before);
         pieces.push(item.prompt);
@@ -6614,21 +6656,44 @@ async function sendWave(options = {}) {
     openMirrorSetup();
     return;
   }
+  const activeGuided=LakeGuidedModes.active(chatHistory);
+  if(!options.action && options.requestText==null){
+    if(shortcutMode){
+      options.action=shortcutMode+'-start';
+      options.visibleText=text;
+      text=guidedShortcut[2]?.trim() || LakeGuidedModes.modes[shortcutMode].opening;
+    }else if(/^(?:start )?career coach(?:ing)?[.!?]*$/i.test(text)){
+      options.action='career-coach-start';
+    }else if(activeGuided){
+      const exit=activeGuided.mode==='lost-found'
+        ? /^(?:end|exit|stop) (?:the )?(?:search|lost\s*&\s*found)[.!?]*$/i
+        : /^(?:end|exit|stop) (?:career )?coach(?:ing)?[.!?]*$/i;
+      if(exit.test(text)){
+        options.action=activeGuided.mode+'-end';
+        options.coachingType=activeGuided.type;
+      }
+    }
+  }
   const priorMirror=mirrorState();
   if(!options.mirror && mirrorCommand && priorMirror){
     options.mirror={...priorMirror,control:mirrorCommand};
-  } else if(!options.mirror && priorMirror && !['break','exit'].includes(priorMirror.control) && !options.snapshot){
+  } else if(!options.mirror && priorMirror && !['break','exit'].includes(priorMirror.control) && !options.snapshot && LakeGuidedModes.action(options.action)?.phase!=='start'){
     options.mirror={...priorMirror,control:priorMirror.control==='check'?'check':'talk'};
   }
-  if(!options.mirror && !options.snapshot && !options.action && options.requestText==null){
-    if(debateIsActive() && /^(end|exit|stop) (the )?debate[.!]?$/i.test(text)){
+  if(!options.mirror && !options.snapshot && !options.action){
+    if(options.requestText==null && debateIsActive() && /^(end|exit|stop) (the )?debate[.!]?$/i.test(text)){
       options.action='debate-end';
-    }else if(/^debate me(?:\s*[:—]\s*.+)?[.!]?$/i.test(text)){
+    }else if(options.requestText==null && /^debate me(?:\s*[:—]\s*.+)?[.!]?$/i.test(text)){
       options.action='debate-start';
-    }else if(debateIsActive()){
+    }else if(activeGuided){
+      options.action=activeGuided.mode+'-turn';
+      options.coachingType=activeGuided.type;
+    }else if(options.requestText==null && debateIsActive()){
       options.action='debate-turn';
     }
   }
+  const guided=LakeGuidedModes.action(options.action);
+  const guidedTransition=guided && guided.phase!=='turn';
   const visibleText = options.visibleText ?? text;
   if (!text && selectedFiles.length === 0) return;
   waveInFlight = true;
@@ -6652,14 +6717,14 @@ async function sendWave(options = {}) {
       ({ id, name, nickname, codename, role, relationship, context, observations: (observations || []).slice(-10) })))
   };
   if(['tsummarize','rename-tide'].includes(options.action))origin.showAdaptiveSuggestions=false;
-  origin.firstResponseSuggestions=!options.mirror && !['tsummarize','rename-tide'].includes(options.action) && !options.snapshot && !origin.history.some(message=>message.role==='assistant') && !/\b(?:no follow[- ]?up|no suggestions?|just answer|one word)\b/i.test(text);
-  origin.showAdaptiveSuggestions=!options.mirror && !options.action?.startsWith('debate-') && !['tsummarize','rename-tide'].includes(options.action) && !options.snapshot && (options.requestText != null ||
+  origin.firstResponseSuggestions=!guided && !options.mirror && !['tsummarize','rename-tide'].includes(options.action) && !options.snapshot && !origin.history.some(message=>message.role==='assistant') && !/\b(?:no follow[- ]?up|no suggestions?|just answer|one word)\b/i.test(text);
+  origin.showAdaptiveSuggestions=!guided && !options.mirror && !options.action?.startsWith('debate-') && !['tsummarize','rename-tide'].includes(options.action) && !options.snapshot && (options.requestText != null ||
     !/\b(?:no follow[- ]?ups?|no suggestions?|skip (?:the )?next waves)\b/i.test(text));
   const reviewInventory=transcriptSources(origin.history,selectedFiles).map(file=>({id:file.sourceId,name:file.name,selected:!file.excluded}));
   origin.sourceInventory=reviewInventory;
   origin.previousReceipts=[...LakeTranscriptReview.status(transcriptSources(origin.history,selectedFiles),origin.history).receipts];
   const transcriptWorkingMemory=LakeTranscriptReview.memory(transcriptSources(origin.history,selectedFiles),origin.history);
-  const useWholeMemory=transcriptWorkingMemory.complete && !options.snapshot && !options.exactTranscripts && !['transcript-memory','meeting-currents'].includes(options.action);
+  const useWholeMemory=transcriptWorkingMemory.complete && !guidedTransition && !options.snapshot && !options.exactTranscripts && !['transcript-memory','meeting-currents'].includes(options.action);
   if(useWholeMemory) {
     const includeOriginalEvidence=options.reuseAttachments!==false || options.action==='whole-transcript-analysis';
     options={...options,reuseAttachments:false};
@@ -6677,10 +6742,10 @@ async function sendWave(options = {}) {
   activeWave = origin;
 
   const timeStr         = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  const newFiles = options.snapshot || options.action==='meeting-currents' ? [] : [...selectedFiles];
+  const newFiles = options.snapshot || guidedTransition || options.action==='meeting-currents' ? [] : [...selectedFiles];
   const filesToSend = [];
   const seenSources = new Set();
-  if (options.reuseAttachments !== false) {
+  if (!guidedTransition && options.reuseAttachments !== false) {
     for (const attachment of origin.history.filter(m => m.role === 'user').flatMap(m => m.attachments || [])) {
       if (!attachment.data || attachment.excluded) continue;
       const key = attachment.name + attachment.data;
@@ -6717,10 +6782,11 @@ async function sendWave(options = {}) {
     ...(options.creativeSourceId ? {creativeSourceId:options.creativeSourceId} : {}),
     ...(options.mirror ? {mirror:options.mirror} : {}),
     ...(options.mirrorEvidence ? {mirrorEvidence:options.mirrorEvidence} : {}),
-    ...(options.action ? { action: options.action } : {}) };
+    ...(options.action ? { action: options.action } : {}),
+    ...(options.coachingType ? { coachingType: options.coachingType } : {}) };
   globalThis.pendingReplySource=null;globalThis.pendingBranchSource=null;
   origin.history.push(userMessage);
-  renderMirrorControls();
+  renderConversationControls();
   if (isRequestVisible(origin)) {
     closeInlineSpeech();
     appendUserWave(visibleText || '📎 Files attached', timeStr, true, base64Attachments,userMessage);
@@ -6728,7 +6794,7 @@ async function sendWave(options = {}) {
 
   if (!options.snapshot && isRequestVisible(origin)) {
     if(!options.preserveDraft) {input.value='';input.style.height='auto';updateComposerCommands(input);}
-    if(options.action!=='meeting-currents') selectedFiles=[];
+    if(!guidedTransition && options.action!=='meeting-currents') selectedFiles=[];
     globalThis.collapseComposerFolders?.();
   }
   renderFilePreviews();
@@ -6743,6 +6809,7 @@ async function sendWave(options = {}) {
     const formData = new FormData();
     formData.append('message', text);
     if (options.action) formData.append('action', options.action);
+    if (options.coachingType) formData.append('coachingType', options.coachingType);
     formData.append('mood', origin.mood);
     if(options.mirror){
       const evidence=options.mirrorEvidence || origin.history.find(message=>message.mirror?.runId===options.mirror.runId && message.mirrorEvidence)?.mirrorEvidence || '';
@@ -6778,7 +6845,7 @@ async function sendWave(options = {}) {
       if(records.size)formData.append('portableContext',JSON.stringify([...records.values()]).slice(0,12000));
     }
     formData.append('recentWaveIntents',JSON.stringify(origin.history.filter(message=>message.promptSuggestions?.length).slice(-3).flatMap(message=>message.promptSuggestions.map(item=>item.prompt.slice(0,160)))));
-    const historyToSend = origin.history.slice(0,-1).filter(m=>!m.removedSourceRecord && (options.mirror ? m.mirror?.runId===options.mirror.runId : !m.mirror)).slice(-10).map(m => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.content, ...(m.mirror?{mirror:m.mirror}: {}) }));
+    const historyToSend = origin.history.slice(0,-1).filter(m=>!m.removedSourceRecord && (options.mirror ? m.mirror?.runId===options.mirror.runId : !m.mirror)).slice(guided ? -24 : -10).map(m => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.content, ...(m.mirror?{mirror:m.mirror}: {}) }));
     formData.append('history', JSON.stringify(historyToSend));
     const savedTide=origin.key===storageKey('sessions') && allSessions.find(session=>session.id===origin.id);
     const replyCount=origin.history.filter(message=>message.role==='assistant' && !message.snapshot && !message.transcriptMemory).length;
@@ -6805,7 +6872,7 @@ async function sendWave(options = {}) {
     formData.append('sourceMetadata',JSON.stringify(filesToSend.map(file => ({filename:file.name,meetingDate:file.meetingDate || ''}))));
     if(!options.snapshot && options.action!=='meeting-currents')formData.append('transcriptInventory',JSON.stringify({files:origin.sourceInventory,previouslySent:origin.previousReceipts,currentFiles:filesToSend.map(file=>file.sourceId).filter(Boolean)}));
     if(useWholeMemory)formData.append('transcriptWorkingMemory',JSON.stringify({parts:transcriptWorkingMemory.parts,complete:true,total:transcriptWorkingMemory.total}));
-    if(!options.snapshot && !options.action?.startsWith('debate-') && !['transcript-memory','meeting-currents'].includes(options.action)){
+    if(!options.snapshot && !guidedTransition && !options.action?.startsWith('debate-') && !['transcript-memory','meeting-currents'].includes(options.action)){
       const currentTranscripts=useWholeMemory?transcriptSources(origin.history):filesToSend.filter(file=>/\.(txt|log)$/i.test(file.name));
       const prior=await recurringMeetingEvidence(currentTranscripts,origin.id,text);
       if(prior)formData.append('priorMeetingEvidence',JSON.stringify(prior));
@@ -9018,29 +9085,44 @@ function initCarousel() {
   if(!track.dataset.typesReady) {
     const existing=new Map(['Social','Still Waters','Internal','Podcast Style'].map((name,index)=>[name,track.children[index]]));
     LakePromptTypes.forEach((type,index)=>{
+      const makePromptGrid=prompts=>{
+        const grid=document.createElement('div');
+        grid.className='welcome-prompts-grid';
+        for(const [icon,name,prompt,action] of prompts){
+          const button=document.createElement('button');
+          button.type='button';
+          button.className='welcome-prompt-half';
+          button.textContent=icon+' '+name;
+          const mode=LakeGuidedModes.action(action)?.mode;
+          if(mode && mode!=='career-coach'){
+            const {command}=LakeGuidedModes.modes[mode];
+            const context=mode==='coach'?' Use the '+type.name+' Type as a starting point.':'';
+            button.dataset.homePrompt='/'+command+' '+prompt+context;
+            button.onclick=()=>startGuidedMode(mode,{type:type.name,prompt,label:name});
+          }else{
+            button.dataset.homePrompt=prompt;
+            button.onclick=mode?()=>startGuidedMode(mode):()=>sendPrompt(prompt);
+          }
+          grid.append(button);
+        }
+        return grid;
+      };
       let batch=existing.get(type.name);
       if(!batch) {
         batch=document.createElement('div');batch.className='prompt-batch';
         const label=document.createElement('div');label.className='batch-label';batch.append(label);
-        const grid=document.createElement('div');grid.className='welcome-prompts-grid';
-        type.prompts.forEach(([icon,name,prompt])=>{
-          const button=document.createElement('button');button.type='button';button.className='welcome-prompt-half';
-          button.textContent=icon+' '+name;button.dataset.longPressBatch=String(index);button.dataset.homePrompt=prompt;
-          button.onclick=()=>sendPrompt(prompt);grid.append(button);
-        });
-        batch.append(grid);track.append(batch);
+        batch.append(makePromptGrid(type.prompts));
       }
       batch.querySelector('.batch-label').textContent=type.icon+' Type: '+type.name;
       const groups=document.createElement('div');groups.className='prompt-group-scroll';groups.tabIndex=0;
       groups.setAttribute('role','region');groups.setAttribute('aria-label',type.name+' prompt groups');
       groups.append(batch.querySelector('.welcome-prompts-grid'));
-      const next=document.createElement('div');next.className='welcome-prompts-grid';
-      type.more.forEach(([icon,name,prompt])=>{
-        const button=document.createElement('button');button.type='button';button.className='welcome-prompt-half';
-        button.textContent=icon+' '+name;button.dataset.longPressBatch=String(index);button.dataset.homePrompt=prompt;button.onclick=()=>sendPrompt(prompt);next.append(button);
-      });
-      groups.append(next);batch.append(groups);
-      batch.querySelectorAll('[data-long-press-batch]').forEach(button=>{button.dataset.longPressBatch=String(index);});
+      const coachingGroup=makePromptGrid(type.coaching);
+      coachingGroup.setAttribute('role','group');
+      coachingGroup.setAttribute('aria-label','Coaching and Lost & Found');
+      groups.append(makePromptGrid(type.more),coachingGroup);
+      batch.append(groups);
+      batch.querySelectorAll('[data-home-prompt]').forEach(button=>{button.dataset.longPressBatch=String(index);});
       track.append(batch);
     });
     const dots=document.querySelector('.prompt-carousel-container .carousel-dots');dots.replaceChildren();

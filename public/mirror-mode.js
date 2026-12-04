@@ -1,10 +1,12 @@
 (function (root, factory) {
-  const api = factory();
-  if (typeof module === 'object' && module.exports) module.exports = api;
+  const commonJS = typeof module === 'object' && module.exports;
+  const api = factory(commonJS ? require('./guided-modes') : root.LakeGuidedModes);
+  if (commonJS) module.exports = api;
   else root.LakeMirror = api;
-})(typeof globalThis === 'object' ? globalThis : this, function () {
+})(typeof globalThis === 'object' ? globalThis : this, function (guidedModes) {
   function state(history) {
-    return [...history].reverse().find(message => message.role === 'user' && message.mirror)?.mirror || null;
+    const latest = history.findLast(message => message.role === 'user' && (message.mirror || guidedModes.action(message.action)?.phase === 'start'));
+    return latest?.mirror || null;
   }
 
   function command(text) {
