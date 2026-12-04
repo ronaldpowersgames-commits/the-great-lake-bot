@@ -1,0 +1,99 @@
+.lake-live-dialog {
+  box-sizing: border-box;
+  width: min(29rem, calc(100% - 1.5rem));
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  padding: clamp(1rem, 4vw, 1.6rem);
+  border: 1px solid var(--dock-border, #345777);
+  border-radius: 1.3rem;
+  background: var(--dock-bg, #101d30);
+  color: var(--text-primary, #e5f5ff);
+  font: inherit;
+}
+
+.lake-live-dialog [hidden], .lake-live-badge[hidden] { display: none; }
+.lake-live-dialog::backdrop { background: #040b16d9; }
+.lake-live-dialog header { display: flex; align-items: center; justify-content: space-between; gap: .7rem; }
+.lake-live-dialog h2 { margin: 0; font-size: 1.2rem; color: var(--lake-light, #7cc5ff); }
+.lake-live-dialog header button { min-width: 2.35rem; font-size: 1.3rem; line-height: 1; }
+
+.lake-live-orb {
+  display: grid;
+  place-items: center;
+  width: 5.5rem;
+  height: 5.5rem;
+  margin: 1.55rem auto 1rem;
+  border: 1px solid #73c7ff90;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 25%, #2c79ae, #183452 66%, #10223a);
+  box-shadow: 0 0 0 .4rem #3698ef18, 0 .8rem 3rem #389deb35;
+  font-size: 2.3rem;
+}
+
+.lake-live-orb[data-state="speaking"] { animation: lake-live-pulse .75s ease-in-out infinite alternate; }
+.lake-live-orb[data-state="listening"] { animation: lake-live-pulse 1.35s ease-in-out infinite alternate; }
+@keyframes lake-live-pulse {
+  to { box-shadow: 0 0 0 .72rem #4ed3f52c, 0 0 2.5rem #5dd6ff68; transform: scale(1.035); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lake-live-orb[data-state="speaking"], .lake-live-orb[data-state="listening"] { animation: none; border-color: #a4ddff; }
+}
+
+.lake-live-status { min-height: 1.4rem; text-align: center; font-weight: 650; }
+.lake-live-hint { color: var(--text-secondary, #a7c4db); font-size: .86rem; line-height: 1.45; margin: .75rem 0; }
+.lake-live-preferences { border-block: 1px solid var(--dock-border, #345777); padding: .5rem 0; }
+.lake-live-preferences summary { cursor: pointer; min-height: 1.75rem; padding: .25rem .15rem; }
+.lake-live-preference-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; padding-block: .55rem; }
+.lake-live-preference-grid label { min-width: 0; font-size: .86rem; }
+.lake-live-dialog select {
+  display: block;
+  width: 100%;
+  margin-top: .3rem;
+  padding: .45rem .25rem;
+  color: inherit;
+  background: var(--dock-bg, #101d30);
+  border: 1px solid var(--dock-border, #345777);
+  border-radius: .45rem;
+}
+
+.lake-live-privacy { padding: .6rem 0 .2rem; }
+.lake-live-privacy label { display: flex; gap: .45rem; align-items: center; min-height: 2rem; font-size: .9rem; }
+.lake-live-privacy input { accent-color: #69baff; }
+.lake-live-caption {
+  max-height: 9rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  margin: .75rem 0;
+  padding: .7rem;
+  border-left: .16rem solid var(--lake-light, #7cc5ff);
+  color: var(--text-secondary, #a7c4db);
+  font-size: .94rem;
+  white-space: pre-wrap;
+}
+
+.lake-live-actions { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: center; margin-top: .7rem; }
+.lake-live-dialog button, .lake-live-badge {
+  min-height: 2.55rem;
+  padding: .5rem .75rem;
+  border: 1px solid var(--dock-border, #345777);
+  border-radius: .55rem;
+  color: inherit;
+  background: #162942;
+  cursor: pointer;
+  font: inherit;
+}
+.lake-live-dialog button:focus-visible, .lake-live-dialog select:focus-visible,
+.lake-live-dialog input:focus-visible, .lake-live-badge:focus-visible { outline: 2px solid #9cd8ff; outline-offset: 2px; }
+.lake-live-dialog button:disabled { cursor: default; opacity: .56; }
+.lake-live-dialog .lake-live-start { color: #071d2c; background: #7bc5ff; border-color: #91d2ff; font-weight: 700; }
+.lake-live-dialog .lake-live-end { color: #fff2f3; background: #8d3142; border-color: #ba596b; }
+.lake-live-badge {
+  position: fixed;
+  top: max(.7rem, env(safe-area-inset-top));
+  left: 50%;
+  z-index: 350;
+  transform: translateX(-50%);
+  color: #eaf7ff;
+  border-color: #73c7ff90;
+  box-shadow: 0 4px 24px #080d18ab;
+}

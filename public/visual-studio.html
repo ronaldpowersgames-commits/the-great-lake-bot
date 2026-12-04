@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="dark">
+  <title>Visual Studio · The Great Lake</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/connections.css">
+  <link rel="stylesheet" href="/visual-studio.css">
+  <script defer src="/session-store.js?visual=1"></script>
+  <script defer src="/lake-visual-chart.js"></script>
+  <script defer src="/visual-studio.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <a href="/">← The Great Lake</a>
+    <h1>Visual Studio</h1>
+    <nav class="actions" aria-label="Visual tools">
+      <a href="#images">Create or edit an image</a>
+      <a href="#chart">Build a chart</a>
+    </nav>
+  </header>
+  <section id="images" aria-labelledby="images-title">
+    <h2 id="images-title">Create or edit an image</h2>
+    <p id="image-setup" class="muted">Checking image access…</p>
+    <div id="image-workspace" hidden>
+      <form id="image-form">
+        <label for="image-prompt">Prompt</label>
+        <textarea id="image-prompt" rows="3" maxlength="4000" required></textarea>
+        <div class="visual-fields">
+          <div>
+            <label for="image-reference">Reference image (optional)</label>
+            <input id="image-reference" type="file" accept="image/png,image/jpeg,image/webp">
+          </div>
+          <div>
+            <label for="image-size">Size</label>
+            <select id="image-size">
+              <option value="1024x1024">Square</option>
+              <option value="1536x1024">Landscape</option>
+              <option value="1024x1536">Portrait</option>
+            </select>
+          </div>
+        </div>
+        <p id="image-parent" class="muted" hidden></p>
+        <div class="actions">
+          <button id="image-submit">Generate image</button>
+          <button type="button" id="image-reset" hidden>Clear reference</button>
+        </div>
+      </form>
+      <p id="image-status" role="status" aria-live="polite"></p>
+      <div class="actions" id="image-controls" hidden>
+        <button type="button" id="save-visual-workspace">Save workspace on this device</button>
+        <button type="button" id="export-visual-lineage">Export version history</button>
+        <button type="button" id="clear-visual-workspace">Clear workspace</button>
+      </div>
+      <div id="image-library" class="cards"></div>
+    </div>
+  </section>
+  <section id="chart" aria-labelledby="chart-title">
+    <h2 id="chart-title">Head and shoulders</h2>
+    <p class="muted">Explore how the head and neckline determine an illustrative measured target.</p>
+    <form id="chart-form">
+      <div class="visual-fields">
+        <div><label for="chart-head">Head price (USD)</label><input id="chart-head" type="number" min="0.01" step="0.01" value="100" required></div>
+        <div><label for="chart-neckline">Neckline price (USD)</label><input id="chart-neckline" type="number" min="0" step="0.01" value="50" required></div>
+      </div>
+      <button>Update chart</button>
+    </form>
+    <p id="chart-error" role="alert"></p>
+    <figure>
+      <canvas id="visual-chart" width="1080" height="650" aria-label="Illustrative head and shoulders price pattern"></canvas>
+      <figcaption id="chart-formula"></figcaption>
+    </figure>
+    <label for="chart-point">Inspect a point</label>
+    <input id="chart-point" type="range" min="0" max="7" value="3">
+    <output id="chart-value" for="chart-point"></output>
+    <div class="actions">
+      <button type="button" id="download-chart">Download PNG</button>
+      <button type="button" id="download-chart-data">Download chart data</button>
+    </div>
+  </section>
+</main>
+</body>
+</html>

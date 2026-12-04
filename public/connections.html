@@ -11,18 +11,24 @@
   <script defer src="/session-store.js?crew-storage=3"></script>
   <script defer src="/whatsapp-export.js"></script>
   <script defer src="/lake-passkeys.js"></script>
-  <script defer src="/connections.js?v=crew"></script>
+  <script defer src="/action-center-entry.js"></script>
+  <script defer src="/connections.js?v=source-jobs"></script>
 </head>
 <body>
 <main>
   <header>
     <a href="/">← The Great Lake</a>
     <h1>Connection Hub</h1>
+    <nav class="actions" aria-label="Lake SOURCE tools">
+      <a href="/action-center.html">Action Center</a>
+      <a href="/visual-studio.html">Visual Studio</a>
+      <a href="/meeting-studio/">Meeting Studio</a>
+    </nav>
     <div id="crew-entry" hidden>
       <p>Your Crew profile links help you find people. Here you can authorize accounts you want The Lake to read.</p>
       <nav class="actions" aria-label="Account access">
         <a href="#direct-connections">Direct connections</a>
-        <a href="#source">Share with SOURCE</a>
+        <a href="#source">Share with Lake SOURCE</a>
       </nav>
     </div>
     <p id="notice" role="status" aria-live="polite"></p>
@@ -70,9 +76,52 @@
     </form>
     <div id="investigation-result"></div>
   </section>
+  <section id="source-jobs" hidden aria-labelledby="source-jobs-title">
+    <h2 id="source-jobs-title">Lake SOURCE · Scheduled searches</h2>
+    <p id="source-jobs-availability"></p>
+    <form id="source-job-form" hidden>
+      <label for="source-job-label">Search name</label>
+      <input id="source-job-label" maxlength="100" required>
+      <label for="source-job-provider">Connected account</label>
+      <select id="source-job-provider" required></select>
+      <label for="source-job-query">Search query</label>
+      <input id="source-job-query" maxlength="500" required>
+      <label for="source-job-hour">Daily search window</label>
+      <select id="source-job-hour" required></select>
+      <p id="source-job-zone" class="muted"></p>
+      <label class="check"><input type="checkbox" id="source-job-consent" required> Allow this read-only search each day. Keep the latest result in my Lake account for up to 7 days.</label>
+      <button>Save scheduled search</button>
+    </form>
+    <div id="source-job-list" class="cards"></div>
+  </section>
+  <section id="source-projects" hidden aria-labelledby="source-projects-title">
+    <h2 id="source-projects-title">Lake SOURCE · Projects</h2>
+    <p>Keep objectives, decisions and next steps in your Lake account. Choose when to bring them into a Tide or Action Center.</p>
+    <details id="source-project-editor">
+      <summary id="source-project-form-title">Add a project</summary>
+      <form id="source-project-form">
+        <label for="source-project-name">Project name</label>
+        <input id="source-project-name" maxlength="100" required>
+        <label for="source-project-status">Status</label>
+        <select id="source-project-status"><option value="active">Active</option><option value="on_hold">On hold</option><option value="closed">Closed</option></select>
+        <label for="source-project-objective">Objective</label>
+        <textarea id="source-project-objective" maxlength="600" rows="2"></textarea>
+        <label for="source-project-nextStep">Next step</label>
+        <textarea id="source-project-nextStep" maxlength="600" rows="2"></textarea>
+        <label for="source-project-crew">Crew involved</label>
+        <input id="source-project-crew" maxlength="300">
+        <label for="source-project-notes">Decisions and constraints</label>
+        <textarea id="source-project-notes" maxlength="2000" rows="3"></textarea>
+        <p id="source-project-tide" class="muted" hidden></p>
+        <div class="actions"><button>Save project</button><button type="button" id="source-project-cancel">Cancel</button></div>
+      </form>
+    </details>
+    <div id="source-project-list" class="cards"></div>
+    <div class="actions"><button id="source-project-export" type="button" hidden>Export projects as JSON</button></div>
+  </section>
   <section id="source" hidden aria-labelledby="source-title">
-    <h2 id="source-title">SOURCE</h2>
-    <p>Pair with SOURCE to share context you select and review incoming observations. Use Direct connections above to read from your linked accounts.</p>
+    <h2 id="source-title">Lake SOURCE · Pairing and shared context</h2>
+    <p>Pair with a SOURCE service to share context you select and review incoming observations. Use Direct connections above to read from your linked accounts.</p>
     <p id="source-status"></p>
     <div id="source-controls" hidden>
       <div id="source-actions" class="actions"></div>

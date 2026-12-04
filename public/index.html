@@ -10,6 +10,7 @@
 <meta name="description" content="The Great Lake — Leadership Clarity Engine">
 <link rel="manifest" href="/manifest.json">
 <link rel="stylesheet" href="/crew-connections.css">
+<link rel="stylesheet" href="/lake-live-voice.css">
 <title>The Great Lake</title>
 <style>
 /* ── RESET ── */
@@ -1871,6 +1872,12 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
         <button type="button" class="quick-action-btn" onclick="readMeetingCurrents()">Meeting Currents</button>
       </div>
       <div class="snapshot-menu" id="snapshotMenu" role="menu" aria-label="Tools" hidden>
+        <button type="button" role="menuitem" onclick="closeSnapshotMenu();openLiveLakeCall()">Live Voice</button>
+        <button type="button" role="menuitem" onclick="closeSnapshotMenu();openLakeVoice({keepTide:true})">Voice by turns</button>
+        <button type="button" role="menuitem" onclick="location.assign('/action-center.html')">Action Center</button>
+        <button type="button" role="menuitem" onclick="openVisualStudio()">Visual Studio</button>
+        <button type="button" role="menuitem" onclick="location.assign('/connections.html')">Lake SOURCE</button>
+        <button type="button" role="menuitem" onclick="openProjectForTide()">Project context for this Tide</button>
         <button role="menuitem" onclick="closeSnapshotMenu();openPostCards()" title="Aspirational prototype retained for future Studio development">📮 Post Imagery · prototype</button>
         <button role="menuitem" onclick="exportSplitTranscriptZip()">🗜️ Transcript Splitter</button>
         <button role="menuitem" onclick="createSnapshot('chat')" title="Export this conversation for another AI instance">📋 Chat Snapshot</button>
@@ -2666,6 +2673,9 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
 <script src="/session-store.js?sync=compact"></script>
 <script src="/lake-sync.js?sync=compact"></script>
 <script src="/lake-passkeys.js"></script>
+<script src="/lake-audio-session.js"></script>
+<script src="/lake-live-voice.js"></script>
+<script src="/action-center-entry.js"></script>
 <script src="/snapshot-context.js"></script>
 <script src="/full-backup.js"></script>
 <script src="/crew-profile-links.js"></script>
@@ -2698,6 +2708,7 @@ let tideQuery = '';
 let currentSessionId  = null;
 let currentUser       = null;
 let verifiedLakeAccount = null;
+let activeLakeCallAttachment;
 const lakeAccountEvents = typeof BroadcastChannel === 'function' ? new BroadcastChannel('lake-account') : null;
 let currentProfilePic = null;
 let deferredInstallPrompt = null;
@@ -3251,7 +3262,7 @@ function guideNextWaves(){
 const LAKE_MOOD_CODES={calm:'calm',reg:'calm',default:'calm',shallow:'shallow',splash:'shallow',splashy:'shallow',deep:'analytical',deepdive:'analytical',full:'analytical',stormy:'stormy',storm:'stormy',choppy:'stormy',drip:'drip',drippy:'drip',drop:'drip'};
 function reservedComposerCommand(code){
   return Object.hasOwn(LAKE_MOOD_CODES,code) || LakeGuidedModes.fromCommand(code) !== undefined ||
-    /^(?:w\d*|mood|trigger|untrigger|rename|pdf|post|share|tag)$/.test(code);
+    /^(?:w\d*|mood|trigger|untrigger|rename|pdf|post|share|tag|visual|chart|live|actions)$/.test(code);
 }
 function composerCommands(){
   const commands=new Map();
@@ -3260,6 +3271,10 @@ function composerCommands(){
   commands.set('pdf',{label:'Export this Tide as PDF',command:true});
   commands.set('post',{label:'Create a Post Card from the latest Wave',command:true});
   commands.set('share',{label:'Share the latest Wave',command:true});
+  commands.set('visual',{label:'Create or edit an image in Visual Studio',command:true});
+  commands.set('chart',{label:'Open the interactive chart',command:true});
+  commands.set('live',{label:'Start a Lake Live Voice call',command:true});
+  commands.set('actions',{label:'Open Action Center',command:true});
   for(const {command,label} of Object.values(LakeGuidedModes.modes)){
     commands.set(command,{label:'Start '+label,command:true});
   }
@@ -3948,6 +3963,11 @@ async function enterLake() {
     if (verifiedLakeAccount) await openStagedLakeEvidence();
     else showToast('Sign in to the same Lake account to open the selected message.');
   }
+  const linkedTide = new URLSearchParams(location.search).get('tide');
+  if (/^[\w-]{1,100}$/.test(linkedTide || '')) {
+    if (allSessions.some(tide => tide.id === linkedTide)) await loadTide(linkedTide);
+    else showToast('This Tide is not available on this device. Check that you are signed in and synced.');
+  }
   if (deferredInstallPrompt) showInstallBanner();
   setTimeout(() => {
     if(window.innerWidth>768 && !crewEditor.classList.contains('show'))document.getElementById('lakeInput').focus();
@@ -4168,6 +4188,7 @@ async function doLogout() {
   const logout = document.getElementById('lakeLogout');
   logout.disabled = true;
   try {
+    await globalThis.LakeLiveVoice?.close();
     if (verifiedLakeAccount) {
       await lakeAccountRequest('logout', {});
       lakeAccountEvents?.postMessage('signed-out');
@@ -4182,7 +4203,10 @@ async function doLogout() {
 }
 
 lakeAccountEvents?.addEventListener('message', event => {
-  if (event.data === 'signed-out' && verifiedLakeAccount) location.reload();
+  if (event.data === 'signed-out' && verifiedLakeAccount) {
+    void globalThis.LakeLiveVoice?.close();
+    location.reload();
+  }
 });
 window.addEventListener('pageshow', event => {
   if (event.persisted && verifiedLakeAccount) location.reload();
@@ -4344,6 +4368,7 @@ async function saveSession(target) {
     preview: history[0]?.content?.substring(0, 60) || '',
     time:    new Date().toISOString(),
     history,
+    ...(target?.call && { call: target.call }),
     mood:    key === storageKey('sessions') && id === currentSessionId ? currentMood : existing?.mood || target?.mood || currentMood
   };
   const presentation = useCompactLakeHistory && id !== currentSessionId ?
@@ -5866,7 +5891,7 @@ function makeHomeVoiceDraggable(home,voice){
     drag=null;
   };
   voice.onpointercancel=()=>{drag=null;};
-  voice.onclick=event=>{if(!moved || !event.detail)openLakeVoice();moved=false;};
+  voice.onclick=event=>{if(!moved || !event.detail){if(verifiedLakeAccount && globalThis.LakeLiveVoice)openLiveLakeCall();else openLakeVoice();}moved=false;};
 }
 function dismissRideHomeTip(){
   const tip=document.getElementById('rideHomeTip');
@@ -6561,12 +6586,13 @@ async function openStagedLakeEvidence() {
   try {
     const file = await LakeSessionStore.takePackage(id, owner);
     if (verifiedLakeAccount !== owner) return;
-    if (!file || file.name !== 'connection-evidence.txt' || file.type !== 'text/plain' || file.size > 120 * 1024) {
+    if (!file || !['connection-evidence.txt', 'lake-source-project.txt', 'lake-actions.txt'].includes(file.name) || file.type !== 'text/plain' || file.size > 120 * 1024) {
       showToast('The selected message is no longer available. Select it again in Connection Hub.');
       return;
     }
     newSession();
     await addSelectedFiles([file]);
+    if (file.name !== 'connection-evidence.txt') activeLakeCallAttachment = { file, text: (await file.text()).slice(0, 980) };
     showToast('Added to a new Tide. Send a Wave when you’re ready to use it.');
   } catch {
     showToast('Could not open the selected message. Try selecting it again in Connection Hub.');
@@ -7243,6 +7269,20 @@ async function sendWave(options = {}) {
     if(!wave){showToast('Choose a Wave first.');return;}
     input.value='';scheduleInputResize(input);updateComposerCommands(input);
     return text.toLowerCase()==='/post' ? postFromWave(wave) : shareMessage(wave);
+  }
+  if (options.requestText == null) {
+    const visual = text.match(/^\/(visual|chart|live|actions)(?:\s+([\s\S]+))?$/i);
+    if (visual) {
+      input.value = '';
+      scheduleInputResize(input);
+      updateComposerCommands(input);
+      switch (visual[1].toLowerCase()) {
+        case 'live': return openLiveLakeCall();
+        case 'actions': return location.assign('/action-center.html');
+        case 'chart': return openVisualStudio('', 'chart');
+        default: return openVisualStudio(visual[2] || '');
+      }
+    }
   }
   if(options.requestText==null && /^\/pdf$/i.test(text)){
     input.value='';scheduleInputResize(input);updateComposerCommands(input);
@@ -9302,6 +9342,47 @@ async function openWaveShareImage(){
   }
 }
 function messageSource(waveEl){return {sessionId:currentSessionId,role:waveEl.classList.contains('lake-wave')?'assistant':'user',time:waveEl.querySelector('.wave-time')?.textContent||'',content:canonicalMessageText(waveEl)};}
+function privateTideUrl(id) {
+  const url = new URL('/', location.origin);
+  url.searchParams.set('tide', id);
+  return url.href;
+}
+function openProjectForTide() {
+  if (!verifiedLakeAccount) return showToast('Sign in to save Lake SOURCE project context.');
+  if (!currentSessionId || !chatHistory.length) return showToast('Open a saved Tide or start a conversation to link it to a project.');
+  try {
+    sessionStorage.setItem('lake-source-project-draft-v1', JSON.stringify({
+      owner: verifiedLakeAccount, time: Date.now(), name: currentExportTitle().slice(0, 100), tide: currentSessionId
+    }));
+    location.assign('/connections.html#source-projects');
+  } catch { showToast('The browser could not stage this link. Open Lake SOURCE to create a project.'); }
+}
+function openVisualStudio(prompt = '', panel = 'images') {
+  if (prompt && verifiedLakeAccount) {
+    try {
+      sessionStorage.setItem('lake-visual-prompt-v1', JSON.stringify({
+        owner: verifiedLakeAccount, time: Date.now(), text: prompt.slice(0, 4000)
+      }));
+    } catch { showToast('Visual Studio could not carry over the prompt. Paste it there to continue.'); return; }
+  }
+  location.assign('/visual-studio.html#' + panel);
+}
+async function reviewWaveActions(wave, selection) {
+  const tide = currentSessionId;
+  const owner = verifiedLakeAccount;
+  const original = wave._lakeMessageRef;
+  const content = canonicalMessageText(wave);
+  const text = (selection || content).trim();
+  if (!tide || !owner || !text) return;
+  try {
+    const bytes = new TextEncoder().encode(JSON.stringify([tide, original?.role, original?.time, content]));
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    const id = 'lake-wave-' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+    await LakeActionCenter.openWithEvidence([{
+      id, label: currentExportTitle() + ' · Wave', url: privateTideUrl(tide), text: text.slice(0, 2400)
+    }], { expectedOwner: owner });
+  } catch (error) { showToast(error.message); }
+}
 function jumpToMessageTop(waveEl){waveEl?.scrollIntoView({behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});}
 function replyToMessage(waveEl){const source=messageSource(waveEl);globalThis.pendingReplySource=source;const input=document.getElementById('lakeInput');input.value=`Regarding this wave:\n“${source.content.slice(0,500)}${source.content.length>500?'…':''}”\n\n`;input.focus();scheduleInputResize(input);}
 function branchFromMessage(waveEl){const source=messageSource(waveEl);newSession();globalThis.pendingBranchSource=source;const input=document.getElementById('lakeInput');input.value=`Start a new current from this wave:\n“${source.content.slice(0,900)}${source.content.length>900?'…':''}”\n\n`;input.focus();scheduleInputResize(input);}
@@ -9430,6 +9511,9 @@ function buildBubbleActions(waveEl, isLake) {
   const pinBtn=add(waveEl._lakeMessageRef?.pinned?'📌 Unpin':'📌 Pin',()=>pinToCurrents(waveEl,pinBtn),'Pin');
   add('↗ Share',event=>shareMessage(waveEl,selectionForAction(event)),'Share');
   add('↓ Download',event=>openDocumentExport(waveDocumentData(waveEl,selectionForAction(event))),'Download files');
+  if (verifiedLakeAccount && globalThis.LakeActionCenter && waveEl._lakeMessageRef) {
+    add('Find actions', event => reviewWaveActions(waveEl, selectionForAction(event)), 'Review actions from this Wave');
+  }
   add('↩ Reply To',()=>replyToMessage(waveEl),'Reply');
   add('🌊 New Current',()=>branchFromMessage(waveEl),'New Current');
   const favorite=add(waveEl._lakeMessageRef?.favorite?'★ Favorite':'☆ Favorite',()=>toggleFavorite(waveEl,favorite),waveEl._lakeMessageRef?.favorite?'Remove from favorites':'Favorite');
@@ -9474,6 +9558,61 @@ function attachBubbleActions(waveEl) {
 // ============================================
 // MIC
 // ============================================
+function openLiveLakeCall() {
+  const owner = verifiedLakeAccount;
+  if (!owner) return showToast('Sign in to a Lake account to start Live Voice.');
+  if (!globalThis.LakeLiveVoice) return showToast('Live Voice could not load. Refresh and try again.');
+  const key = storageKey('sessions');
+  const mood = currentMood;
+  const self = crewMembers.find(member => member.isSelf);
+  const tideText = chatHistory.slice(-4).map(message => message.content || '').join('\n');
+  const contextCrew = LakeMemoryAnchors.relevantCrew(crewMembers, tideText).filter(member => !member.isSelf).slice(0, 4);
+  const nameContext = [self, ...contextCrew].filter(Boolean).map(member =>
+    [member.name, member.codename, member.nickname].filter(Boolean).map(value => String(value).slice(0, 85)).join(' / ')
+  );
+  const context = [
+    activeLakeCallAttachment && selectedFiles.includes(activeLakeCallAttachment.file) ? activeLakeCallAttachment.text : '',
+    nameContext.length ? 'Crew vocabulary for name recognition only: ' + nameContext.join('; ') : '',
+    tideText.trim() ? 'Recent conversation excerpts for context: ' + tideText.slice(-850) : ''
+  ].filter(Boolean).join('\n');
+  const persist = async result => {
+    if (!result.save || !result.turns.length || verifiedLakeAccount !== owner || key !== storageKey('sessions')) return false;
+    const callId = 'live_' + result.id;
+    const history = result.turns.map(turn => {
+      const at = new Date(turn.timestamp);
+      return {
+        role: turn.role, content: turn.text,
+        time: at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        callTime: at.toISOString(), callTurnId: turn.id
+      };
+    });
+    await saveSession({
+      id: callId, history, key, mood,
+      call: { version: 1, startedAt: result.startedAt, endedAt: result.endedAt, complete: Boolean(result.complete) }
+    });
+    return true;
+  };
+  window.LakeAudioExport?.pause();
+  stopSpeech();
+  LakeLiveVoice.open({
+    context,
+    outputLanguage: currentUser?.responseLanguage?.split('-')[0] || 'auto',
+    onFallback: () => openLakeVoice(),
+    onTranscript: persist,
+    async onEnd(result) {
+      const saved = await persist(result);
+      if (!saved || !result.reviewFollowups || result.reason !== 'ended' || !globalThis.LakeActionCenter) return saved;
+      try {
+        await LakeActionCenter.openWithEvidence(result.turns.slice(-12).map((turn, index) => ({
+          id: 'lake-live-' + result.id + '-' + turn.id,
+          label: 'Live Voice · ' + (turn.role === 'user' ? 'You' : 'Lake SOURCE') + ' · ' + (index + 1),
+          url: privateTideUrl('live_' + result.id), text: turn.text.slice(0, 2400)
+        })), { expectedOwner: owner });
+      } catch (error) { showToast('Transcript saved. ' + error.message); }
+      return saved;
+    }
+  });
+}
 function openLakeVoice({keepTide=false}={}){
   if(document.querySelector('.lake-voice-dialog[open]'))return;
   const Recognition=window.SpeechRecognition || window.webkitSpeechRecognition;

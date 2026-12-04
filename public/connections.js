@@ -14,6 +14,12 @@ const messages = {
   'sign-in-failed': 'That link could not be used. Try the newest Lake email on the device and in the browser profile that requested it.',
   'sign-in-browser-required': 'Open the newest sign-in link on the device and in the browser profile that requested it. Copy it from the email and paste it into that browser’s address bar if needed.',
   connection_changed: 'The connection changed while data was being retrieved. Try again.',
+  source_connection_changed: 'The linked account changed. Create a search for the new account.',
+  source_job_busy_or_paused: 'This search is paused or already running.',
+  source_job_limit: 'You can keep up to 20 scheduled searches.',
+  source_jobs_unavailable: 'Scheduled searches are unavailable on this Lake.',
+  source_project_limit: 'You can keep up to 50 Lake SOURCE projects.',
+  concurrent_update: 'This record changed. Refresh and try again.',
   provider_rate_limited: 'The provider has rate-limited this request. Try again after the indicated wait.',
   source_paused: 'Enable the SOURCE pairing first.',
   synthesis_source_disabled: 'Model analysis is disabled for at least one selected source. The retrieved evidence is shown below.',
@@ -28,6 +34,8 @@ const crewReturnKey = 'lake-crew-connection-return';
 let crewEntry;
 let lakeOwner;
 let hub;
+let projectDraft;
+let projects = [];
 const lakeAccountEvents = typeof BroadcastChannel === 'function' ? new BroadcastChannel('lake-account') : null;
 lakeAccountEvents?.addEventListener('message', event => {
   if (event.data === 'signed-out') location.reload();
@@ -292,7 +300,13 @@ function renderEvidence(container, records, offset = 0, showThread = true) {
       }));
     }
     if (item.url) card.append(link(item.url, 'Open original'));
-    if (canUseInTide(item)) card.append(actions(button('Use in a Tide', () => useInTide([item]))));
+    if (canUseInTide(item)) {
+      const options = actions(button('Use in a Tide', () => useInTide([item])));
+      if (item.text && item.evidenceId && globalThis.LakeActionCenter) {
+        options.append(button('Find actions', () => reviewConnectionActions([item])));
+      }
+      card.append(options);
+    }
     if (showThread && item.threadId) {
       const thread = node('div');
       const load = async cursor => {
@@ -300,7 +314,11 @@ function renderEvidence(container, records, offset = 0, showThread = true) {
         const slot = node('div');
         const selectable = result.records.filter(canUseInTide);
         if (selectable.length > 1) {
-          slot.append(actions(button('Use message excerpts in a Tide', () => useInTide(selectable))));
+          const options = actions(button('Use message excerpts in a Tide', () => useInTide(selectable)));
+          if (globalThis.LakeActionCenter) {
+            options.append(button('Review thread actions', () => reviewConnectionActions(selectable)));
+          }
+          slot.append(options);
         }
         renderEvidence(slot, result.records, thread.querySelectorAll('article').length, false);
         thread.querySelector('button')?.remove();
@@ -314,6 +332,13 @@ function renderEvidence(container, records, offset = 0, showThread = true) {
     return card;
   });
   container.append(...cards);
+}
+
+function reviewConnectionActions(items) {
+  const evidence = items.filter(canUseInTide).map(item => ({
+    id: item.evidenceId, label: item.subject || item.provider, url: item.url, text: item.text
+  }));
+  return LakeActionCenter.openWithEvidence(evidence, { expectedOwner: lakeOwner });
 }
 
 function renderInvestigation(result, queries) {
@@ -465,7 +490,180 @@ async function loadHub() {
   updateSynthesis();
   $('activity').hidden = false;
   renderSource(hub.source);
+  $('source-jobs').hidden = !hub.scheduledSearches;
+  const searchable = connected.filter(provider => ['authenticated', 'supported_with_limitations'].includes(provider.capabilities.search));
+  $('source-job-form').hidden = !searchable.length;
+  $('source-jobs-availability').textContent = searchable.length
+    ? 'Choose an hour for one daily read-only search. Lake SOURCE runs it during that hour and keeps its latest result.'
+    : 'Connect an account that supports search to schedule it here.';
+  $('source-job-provider').replaceChildren(...searchable.map(provider => new Option(
+    [provider.label, provider.account].filter(Boolean).join(' · '), provider.id
+  )));
+  if (hub.scheduledSearches) await loadSourceJobs();
+  $('source-projects').hidden = false;
+  await loadProjects();
 }
+
+const jobZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+let pendingJob;
+$('source-job-zone').textContent = 'Time zone · ' + jobZone;
+$('source-job-hour').replaceChildren(...Array.from({ length: 24 }, (_, hour) => {
+  const time = value => String(value % 24).padStart(2, '0') + ':00';
+  return new Option(time(hour) + '–' + time(hour + 1), hour, hour === 9, hour === 9);
+}));
+
+async function loadSourceJobs() {
+  const { jobs } = await api('/connections/jobs');
+  const list = $('source-job-list');
+  list.replaceChildren();
+  for (const job of jobs) {
+    const card = node('article', null, 'card');
+    const hour = String(job.hour).padStart(2, '0') + ':00';
+    const status = job.paused ? 'Paused' : job.running ? 'Running' : 'Scheduled';
+    card.append(node('h3', job.label), node('p', [job.provider, hour + ' ' + job.zone, status].join(' · '), 'muted'));
+    card.append(node('p', job.query));
+    if (job.lastRun) card.append(node('p', 'Last run · ' + new Date(job.lastRun).toLocaleString(), 'muted'));
+    if (job.error) card.append(node('p', describe(job.error)));
+    const matches = job.result?.matches;
+    if (matches) {
+      const results = node('details');
+      results.append(node('summary', matches.length + ' saved matches' + (job.result.more ? ' · more at source' : '')));
+      for (const match of matches) {
+        const excerpt = node('p', match.text);
+        if (match.url) excerpt.append(' ', link(match.url, match.label));
+        results.append(excerpt);
+      }
+      const evidence = matches.filter(match => match.id && match.text);
+      if (evidence.length && hub.synthesisProviders.includes(job.provider) && globalThis.LakeActionCenter) results.append(button('Review matches in Action Center', () =>
+        LakeActionCenter.openWithEvidence(evidence, { expectedOwner: lakeOwner })));
+      card.append(results);
+    }
+    const run = button('Run now', async () => { await api('/connections/jobs/' + job.id + '/run', {}); await loadSourceJobs(); });
+    run.disabled = job.paused || job.running;
+    card.append(actions(run, button(job.paused ? 'Resume' : 'Pause', async () => {
+      await api('/connections/jobs/' + job.id + '/state', { revision: job.revision, paused: !job.paused });
+      await loadSourceJobs();
+    }), button('Delete search', async () => {
+      if (!confirm('Delete this scheduled search and its saved result?')) return;
+      await api('/connections/jobs/' + job.id + '/remove', { revision: job.revision });
+      await loadSourceJobs();
+    })));
+    list.append(card);
+  }
+  if (!jobs.length) list.append(node('p', 'No scheduled searches.', 'muted'));
+  list.append(button('Refresh searches', loadSourceJobs));
+}
+
+bindForm('source-job-form', async () => {
+  const data = {
+    label: $('source-job-label').value, provider: $('source-job-provider').value,
+    query: $('source-job-query').value, hour: Number($('source-job-hour').value),
+    zone: jobZone, consent: $('source-job-consent').checked
+  };
+  const key = JSON.stringify(data);
+  if (pendingJob?.key !== key) pendingJob = { key, requestId: crypto.randomUUID() };
+  await api('/connections/jobs', { ...data, requestId: pendingJob.requestId });
+  pendingJob = null;
+  $('source-job-form').reset();
+  await loadSourceJobs();
+});
+
+const projectFields = ['name', 'status', 'objective', 'nextStep', 'crew', 'notes'];
+const projectStatuses = { active: 'Active', on_hold: 'On hold', closed: 'Closed' };
+const projectStageKey = 'lake-source-project-draft-v1';
+function editProject(project = {}) {
+  projectDraft = project;
+  for (const field of projectFields) {
+    $('source-project-' + field).value = project[field] || (field === 'status' ? 'active' : '');
+  }
+  $('source-project-form-title').textContent = project.id ? 'Edit ' + project.name : 'Add a project';
+  $('source-project-tide').hidden = !project.tide;
+  $('source-project-tide').textContent = project.tide ? 'Linked to a Tide in your Lake account.' : '';
+  $('source-project-editor').open = true;
+  $('source-project-name').focus();
+}
+
+function tideUrl(id) {
+  const url = new URL('/', location.origin);
+  url.searchParams.set('tide', id);
+  return url.href;
+}
+
+function projectContext(project) {
+  return [
+    'Lake SOURCE project · ' + project.name,
+    'Status · ' + projectStatuses[project.status],
+    project.objective && 'Objective · ' + project.objective,
+    project.nextStep && 'Next step · ' + project.nextStep,
+    project.crew && 'Crew · ' + project.crew,
+    project.notes && 'Decisions and constraints · ' + project.notes
+  ].filter(Boolean).join('\n');
+}
+
+async function loadProjects() {
+  ({ projects } = await api('/connections/projects'));
+  $('source-project-export').hidden = !projects.length;
+  $('source-project-list').replaceChildren(...projects.map(project => {
+    const card = node('article');
+    card.append(node('h3', project.name), node('p', projectStatuses[project.status], 'muted'));
+    for (const field of ['objective', 'nextStep', 'crew', 'notes']) {
+      if (!project[field]) continue;
+      const title = { objective: 'Objective', nextStep: 'Next step', crew: 'Crew', notes: 'Decisions and constraints' }[field];
+      const reading = node('details');
+      reading.open = field === 'nextStep';
+      reading.append(node('summary', title), node('p', project[field], 'evidence'));
+      card.append(reading);
+    }
+    if (project.tide) {
+      const original = node('a', 'Open linked Tide');
+      original.href = tideUrl(project.tide);
+      card.append(original);
+    }
+    const controls = actions(button('Edit project', () => editProject(project)), button('Use in a Tide', async () => {
+      const file = new File([projectContext(project)], 'lake-source-project.txt', { type: 'text/plain' });
+      const id = await LakeSessionStore.stagePackage(file, lakeOwner);
+      location.assign('/#lake-evidence=' + id);
+    }));
+    if (globalThis.LakeActionCenter) controls.append(button('Find actions', () => LakeActionCenter.openWithEvidence([{
+      id: 'lake-project-' + project.id, label: project.name, url: project.tide && tideUrl(project.tide), text: projectContext(project)
+    }], { expectedOwner: lakeOwner })));
+    controls.append(button('Delete project', async () => {
+      if (!confirm('Delete this project from your Lake account?')) return;
+      await api('/connections/projects/' + project.id + '/remove', { revision: project.revision });
+      await loadProjects();
+    }));
+    card.append(controls);
+    return card;
+  }));
+  if (!projects.length) $('source-project-list').append(node('p', 'No saved projects.', 'muted'));
+}
+
+function closeProjectEditor() {
+  projectDraft = null;
+  $('source-project-form').reset();
+  $('source-project-form-title').textContent = 'Add a project';
+  $('source-project-tide').hidden = true;
+  $('source-project-editor').open = false;
+}
+$('source-project-cancel').onclick = closeProjectEditor;
+$('source-project-export').onclick = () => {
+  const data = projects.map(({ revision, ...project }) => project);
+  const url = URL.createObjectURL(new Blob([JSON.stringify({ schemaVersion: 1, projects: data }, null, 2)], { type: 'application/json' }));
+  const download = node('a');
+  download.href = url;
+  download.download = 'lake-source-projects.json';
+  download.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+bindForm('source-project-form', async () => {
+  const draft = projectDraft;
+  const values = Object.fromEntries(projectFields.map(field => [field, $('source-project-' + field).value]));
+  await api('/connections/projects' + (draft?.id ? '/' + draft.id : ''), {
+    ...values, tide: draft?.tide, revision: draft?.revision
+  });
+  closeProjectEditor();
+  await loadProjects();
+});
 
 function updateSynthesis() {
   const fields = [...$('query-inputs').querySelectorAll('input')];
@@ -587,6 +785,11 @@ async function start() {
     if (catalog?.ready) {
       try {
         await loadHub();
+        try {
+          const pending = JSON.parse(sessionStorage.getItem(projectStageKey));
+          sessionStorage.removeItem(projectStageKey);
+          if (pending?.owner === lakeOwner && Date.now() - pending.time < 300000) editProject(pending);
+        } catch {}
         if (hub.source.status !== 'setup_required') await loadSource();
       } catch (error) { notify(error.message); }
     } else notify('Connection storage setup is required.');

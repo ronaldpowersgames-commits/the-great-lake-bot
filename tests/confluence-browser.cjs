@@ -42,6 +42,7 @@ const JSZip = require('jszip');
     await page.route('**/connections', route => route.fulfill({
       json: { provider: [provider], synthesisProviders: ['gmail'], restricted: [], source: { status: 'setup_required' } }
     }));
+    await page.route('**/connections/projects', route => route.fulfill({ json: { projects: [] } }));
     const record = { subject: 'Supplier', provider: 'gmail', participants: ['Sam'], timestamp: '2025-06-01T00:00:00.000Z',
       text: '<script>throw new Error("executed")</script> Sent last week.', threadId: 'test', url: 'https://mail.google.com/mail/' };
     const excluded = { ...record, subject: 'Unapproved source', provider: 'instagram', text: 'Preview only', threadId: null };

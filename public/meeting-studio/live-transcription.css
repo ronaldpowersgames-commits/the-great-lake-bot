@@ -1,0 +1,154 @@
+.live-studio {
+  margin: 16px 0 22px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.live-studio > summary {
+  padding: 15px 17px;
+  cursor: pointer;
+  color: var(--teal);
+  font-weight: 650;
+}
+
+.live-studio-roster {
+  padding: 8px 0;
+  margin-bottom: 8px;
+}
+
+.live-studio-roster summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.live-studio-roster select {
+  width: auto;
+  max-width: 100%;
+}
+
+.live-studio-badge {
+  display: inline-block;
+  margin-left: 8px;
+  font-size: .85em;
+  font-weight: 550;
+}
+
+.live-studio-body {
+  padding: 0 17px 17px;
+  line-height: 1.55;
+}
+
+.live-studio-body > p {
+  margin: 0 0 10px;
+}
+
+.live-studio-status,
+.live-studio-body a {
+  color: var(--teal);
+}
+
+.live-studio-options {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.live-studio label {
+  display: block;
+  margin: 0 0 12px;
+}
+
+.live-studio label small {
+  display: block;
+  margin-top: 3px;
+}
+
+.live-studio input:not([type="checkbox"]),
+.live-studio select,
+.live-studio textarea {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 9px;
+  background: #fff;
+  color: var(--ink);
+}
+
+.live-studio label.live-studio-check {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+
+.live-studio-preview {
+  max-height: 280px;
+  overflow: auto;
+  padding: 0 13px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+}
+
+.live-studio-preview ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.live-studio-preview li {
+  padding: 9px 0;
+}
+
+.live-studio-preview li + li {
+  border-top: 1px solid var(--line);
+}
+
+.live-studio-preview li div {
+  font-size: .8em;
+  color: var(--teal);
+}
+
+.live-studio-preview li p {
+  margin: 3px 0 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.live-studio-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.live-studio-mic-on {
+  color: #a62732;
+}
+
+.live-studio-recovery {
+  margin-bottom: 15px;
+}
+
+.live-studio-recovery select {
+  width: auto;
+  max-width: 100%;
+}
+
+.studio-action-handoff {
+  margin: 0 16px 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.studio-action-handoff p {
+  margin: 7px 0 0;
+}
+
+@media (max-width: 580px) {
+  .live-studio-options {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+}

@@ -19,17 +19,21 @@ function createVault(env = process.env, fetchImpl = fetch) {
     return JSON.parse(Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]));
   }
   const context = (owner, bucket, id) => JSON.stringify([owner, bucket, id]);
-  async function request(owner, bucket, { method = 'GET', id, version, body, limit = 100, offset = 0 } = {}) {
+  async function request(owner, bucket, { method = 'GET', id, version, body, limit = 100, offset = 0, sourceKeys = false, afterOwner, afterId } = {}) {
     if (!enabled) throw new ConnectionError('storage_not_configured', 503);
     const url = new URL('/rest/v1/lake_confluence', env.SUPABASE_URL);
     if (method !== 'POST') {
-      url.searchParams.set('owner', 'eq.' + owner);
+      if (!sourceKeys) url.searchParams.set('owner', 'eq.' + owner);
       url.searchParams.set('bucket', 'eq.' + bucket);
     }
     if (id) url.searchParams.set('id', 'eq.' + id);
     if (version) url.searchParams.set('version', 'eq.' + version);
     if (method === 'GET') {
-      url.searchParams.set('order', 'created_at.desc,id.asc');
+      url.searchParams.set('order', sourceKeys ? 'owner.asc,id.asc' : 'created_at.desc,id.asc');
+      if (sourceKeys) {
+        url.searchParams.set('select', 'owner,id');
+        if (afterOwner) url.searchParams.set('or', '(owner.gt.' + afterOwner + ',and(owner.eq.' + afterOwner + ',id.gt.' + afterId + '))');
+      }
       url.searchParams.set('limit', limit);
       url.searchParams.set('offset', offset);
     }
@@ -61,6 +65,13 @@ function createVault(env = process.env, fetchImpl = fetch) {
     },
     async list(owner, bucket, limit, offset) {
       return (await request(owner, bucket, { limit, offset })).map(row => decode(owner, bucket, row));
+    },
+    async listSourceJobKeys(after, limit) {
+      const identifier = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+      if (after && (!identifier.test(after.owner) || !identifier.test(after.id))) {
+        throw new ConnectionError('invalid_source_cursor', 400);
+      }
+      return request(null, 'source_jobs', { sourceKeys: true, limit: Math.min(100, limit), afterOwner: after?.owner, afterId: after?.id });
     },
     async save(owner, bucket, id, value, previous) {
       const version = randomUUID();

@@ -17,7 +17,7 @@ const { chromium } = require(process.env.LAKE_PLAYWRIGHT_PATH || 'playwright');
       ]));
     });
     await page.goto(base);
-    await page.waitForFunction(() => crewMembers.length === 4);
+    await page.waitForFunction(() => crewMembers.length === 4 && !crewWrites);
     await page.evaluate(() => openCrewModal('edit', crewMembers.findIndex(person => person.name === 'Tipony')));
     const editor = page.locator('#crewModalOverlay');
     await editor.getByText('Groups & relationships', { exact: true }).click();

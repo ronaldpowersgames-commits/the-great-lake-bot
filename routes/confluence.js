@@ -3,6 +3,8 @@ const { randomUUID, timingSafeEqual } = require('node:crypto');
 const { createProviders, oauthProof, ConnectionError } = require('../confluence/providers');
 const { createVault } = require('../confluence/vault');
 const { createSource, types, validId } = require('../confluence/source');
+const { createSourceJobs } = require('../confluence/jobs');
+const { createSourceProjects } = require('../confluence/projects');
 
 const safeOwner = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const text = (value, limit) => typeof value === 'string' && value.length <= limit ? value.trim() : '';
@@ -11,6 +13,8 @@ const same = (first, second) => typeof first === 'string' && typeof second === '
   first.length === second.length && /^[\w-]+$/.test(first) && timingSafeEqual(Buffer.from(first), Buffer.from(second));
 const restricted = [
   { id: 'whatsapp', label: 'Personal WhatsApp', status: 'import_only' },
+  { id: 'contacts', label: 'Phone contacts', status: 'device_access_required' },
+  { id: 'linkedin', label: 'LinkedIn', status: 'unavailable' },
   { id: 'microsoft', label: 'Microsoft 365', status: 'unavailable' },
   { id: 'sms', label: 'SMS, MMS and RCS', status: 'device_access_required' },
   { id: 'imessage', label: 'iMessage', status: 'unavailable' }
@@ -21,7 +25,7 @@ function createConfluenceRouter({ authenticate, env = process.env, fetchImpl = f
   const providers = createProviders(env, fetchImpl);
   const source = createSource(vault, env, fetchImpl);
   const secure = env.NODE_ENV === 'production';
-  const origin = env.APP_ORIGIN || (!secure ? 'http://localhost:3000' : '');
+  const origin = env.APP_ORIGIN || (!secure ? 'http://localhost:' + (env.PORT || '3000') : '');
   const ready = Boolean(origin && vault.enabled);
   const synthesisProviders = synthesize ? ['slack', ...(env.CONFLUENCE_GMAIL_SYNTHESIS === 'true' ? ['gmail'] : [])] : [];
   const refreshes = new Map();
@@ -121,13 +125,44 @@ function createConfluenceRouter({ authenticate, env = process.env, fetchImpl = f
     })) };
   };
 
+  const connectionBinding = connection => JSON.stringify([connection.account, connection.workspace || null]);
+  const sourceWorkerError = error => console.warn('Lake SOURCE storage:', error instanceof ConnectionError ? error.code : 'operation_failed');
+  const jobs = createSourceJobs({
+    vault,
+    async resolveBinding(owner, providerId) {
+      const provider = providerFor(providerId);
+      if (!provider.configured || typeof provider.search !== 'function') failure('provider_access_limited', 403);
+      const row = await active(owner, provider);
+      return connectionBinding(row.value);
+    },
+    search(owner, providerId, binding, query) {
+      const provider = providerFor(providerId);
+      return withConnection(owner, provider, 'source_job_search', async connection => {
+        if (connectionBinding(connection) !== binding) failure('source_connection_changed', 409);
+        return wrapEvidence(provider, connection, await provider.search(connection, query));
+      });
+    },
+    audit,
+    onError: sourceWorkerError
+  });
+  const jobsEnabled = Boolean(ready && jobs.enabled && env.LAKE_SOURCE_JOBS_ENABLED !== '0');
+  const projects = createSourceProjects({ vault, audit, onError: sourceWorkerError });
+  router.startSourceJobWorker = () => {
+    if (!jobsEnabled) return () => {};
+    const timer = setInterval(() => void jobs.tick(), 30000);
+    timer.unref();
+    return () => clearInterval(timer);
+  };
+
   router.use(['/connections', '/api/intelligence/v1'], (_req, res, next) => {
     res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
     next();
   });
   router.get('/connections/catalog', (_req, res) => res.json({
-    ready, provider: Object.values(providers).map(item => mark(item)), restricted,
-    source: source.enabled ? 'authorization_required' : 'setup_required'
+    schemaVersion: 1, ready, provider: Object.values(providers).map(item => mark(item)), restricted,
+    projects: ready,
+    source: source.enabled ? 'authorization_required' : 'setup_required',
+    scheduledSearches: jobsEnabled
   }));
 
   router.get('/connections/oauth/:provider/callback', async (req, res) => {
@@ -208,10 +243,44 @@ function createConfluenceRouter({ authenticate, env = process.env, fetchImpl = f
     const paired = source.enabled && req.owner === source.owner;
     res.json({
       provider: Object.values(providers).map(item => mark(item, rows.find(row => row.id === item.id))),
-      restricted, synthesisProviders,
+      restricted, synthesisProviders, scheduledSearches: jobsEnabled,
       source: { status: !paired ? 'setup_required' : await source.permission(req.owner) ? 'authorized' : 'paused',
         outbound: paired && source.outboundEnabled }
     });
+  }));
+  const jobRoute = handler => handle((req, res) => {
+    if (!jobsEnabled) failure('source_jobs_unavailable', 503);
+    if (req.params.id && !safeOwner.test(req.params.id)) failure('source_job_not_found', 404);
+    return handler(req, res);
+  });
+  router.get('/connections/jobs', jobRoute(async (req, res) => {
+    res.json({ jobs: await jobs.list(req.owner) });
+  }));
+  router.get('/connections/projects', handle(async (req, res) => {
+    res.json({ schemaVersion: 1, projects: await projects.list(req.owner) });
+  }));
+  router.post('/connections/projects', handle(async (req, res) => {
+    res.status(201).json({ project: await projects.save(req.owner, req.body) });
+  }));
+  router.post('/connections/projects/:id', handle(async (req, res) => {
+    res.json({ project: await projects.save(req.owner, req.body, req.params.id) });
+  }));
+  router.post('/connections/projects/:id/remove', handle(async (req, res) => {
+    await projects.remove(req.owner, req.params.id, req.body.revision);
+    res.json({ removed: true });
+  }));
+  router.post('/connections/jobs', jobRoute(async (req, res) => {
+    res.status(201).json({ job: await jobs.create(req.owner, req.body) });
+  }));
+  router.post('/connections/jobs/:id/state', jobRoute(async (req, res) => {
+    res.json({ job: await jobs.change(req.owner, req.params.id, req.body) });
+  }));
+  router.post('/connections/jobs/:id/remove', jobRoute(async (req, res) => {
+    await jobs.remove(req.owner, req.params.id, req.body.revision);
+    res.json({ removed: true });
+  }));
+  router.post('/connections/jobs/:id/run', jobRoute(async (req, res) => {
+    res.json({ job: await jobs.runNow(req.owner, req.params.id) });
   }));
   router.post('/connections/oauth/:provider', handle(async (req, res) => {
     const provider = providerFor(req.params.provider);

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="dark">
+  <title>Action Center · The Great Lake</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/action-center.css">
+  <script defer src="/action-center-entry.js"></script>
+  <script defer src="/session-store.js?visual=1"></script>
+  <script defer src="/action-center-model.js"></script>
+  <script defer src="/action-center.js"></script>
+</head>
+<body>
+<main>
+  <header class="page-header">
+    <a class="home" href="/"><img src="/icon.svg" alt="" width="27" height="27"> The Great Lake</a>
+    <a href="/connections.html#source">Lake SOURCE</a>
+  </header>
+  <div class="title-row">
+    <h1>Action Center</h1>
+    <button class="primary" id="add-task" type="button" disabled>Add task</button>
+  </div>
+  <section id="service-status" class="panel" aria-live="polite">
+    <p id="service-message">Loading your account’s tasks…</p>
+    <div class="controls">
+      <a href="/" id="sign-in" hidden>Open Lake sign-in</a>
+      <button type="button" id="retry-load" hidden>Try again</button>
+    </div>
+  </section>
+  <div id="workspace" hidden>
+    <section id="evidence-review" class="panel" aria-labelledby="evidence-title" hidden>
+      <h2 id="evidence-title">Selected evidence</h2>
+      <div id="selected-sources"></div>
+      <p class="muted">Find actions sends the selected excerpts to the configured analysis model. Only proposals you add become saved tasks with quoted evidence.</p>
+      <div class="controls">
+        <button class="primary" id="find-actions" type="button">Find actions</button>
+        <button id="discard-evidence" type="button">Discard selection</button>
+      </div>
+      <p id="evidence-feedback" role="status"></p>
+      <div id="proposals"></div>
+    </section>
+    <section aria-label="Browse your tasks">
+      <nav id="views" class="views" aria-label="Task views"></nav>
+      <div class="toolbar">
+        <label class="search"><span class="sr-only">Search your tasks</span><input id="query" type="search" placeholder="Search tasks, people or evidence"></label>
+        <label class="sort"><span class="sr-only">Sort tasks</span><select id="sort">
+          <option value="newest">Latest update</option><option value="due">Due date</option><option value="title">Title</option>
+        </select></label>
+        <button type="button" id="select-tasks" aria-pressed="false">Select tasks</button>
+      </div>
+      <div class="controls" id="bulk-actions" hidden>
+        <p id="selection-count"></p>
+        <button type="button" id="finish-selection" disabled>Finish selected</button>
+        <button type="button" id="dismiss-selection" disabled>Dismiss selected</button>
+        <button type="button" id="discuss-selection" disabled>Discuss selected in The Lake</button>
+      </div>
+      <div class="feedback" id="feedback" hidden>
+        <p role="status" id="message"></p>
+        <button type="button" id="undo" hidden>Undo</button>
+        <button type="button" id="retry-edit" hidden>Retry change</button>
+      </div>
+      <h2 id="view-title" tabindex="-1">All tasks</h2>
+      <p id="empty-state" class="muted" hidden></p>
+      <ul id="tasks" class="tasks" aria-labelledby="view-title"></ul>
+    </section>
+    <footer><a href="/action-center/export" download>Export Action Center JSON</a></footer>
+  </div>
+</main>
+<dialog id="task-editor" aria-labelledby="editor-title">
+  <form id="task-form">
+    <div class="title-row"><h2 id="editor-title">Add task</h2><button type="button" id="close-editor" aria-label="Close task editor">×</button></div>
+    <label>Title<input name="title" maxlength="160" required autofocus></label>
+    <div class="fields">
+      <div id="kind-field" class="field"><label for="task-kind">Type</label><select id="task-kind" name="kind"><option value="action">Action</option><option value="decision">Decision</option><option value="fyi">FYI</option></select></div>
+      <div id="status-field" class="field" hidden><label for="task-status">Status</label><select id="task-status" name="status"></select></div>
+      <label>Due date<input name="dueDate" type="date"></label>
+      <label>Owner<input name="owner" maxlength="120"></label>
+      <label>Project<input name="project" maxlength="120"></label>
+      <label>Crew member<input name="crew" maxlength="120"></label>
+      <div class="field"><label for="task-effort">Effort</label><select id="task-effort" name="effort"><option value="normal">Standard</option><option value="quick">Quick win</option></select></div>
+      <div class="field"><label for="task-actor">Next actor</label><select id="task-actor" name="actor"><option value="unspecified">Unspecified</option><option value="you">You</option></select></div>
+    </div>
+    <label>Next action<textarea name="nextAction" maxlength="500" rows="2"></textarea></label>
+    <label id="decision-field" hidden>Decision details<textarea name="decision" maxlength="500" rows="2"></textarea></label>
+    <div id="hold-fields" class="fields" hidden>
+      <label>Hold reason<input name="holdReason" maxlength="240"></label>
+      <label>Review date<input name="reviewDate" type="date"></label>
+    </div>
+    <p id="editor-feedback" role="status"></p>
+    <button type="button" id="reload-editor" hidden>Load latest saved details</button>
+    <button class="primary" id="save-task" type="submit">Save task</button>
+  </form>
+</dialog>
+</body>
+</html>

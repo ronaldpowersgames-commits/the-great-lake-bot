@@ -721,7 +721,24 @@
     });
   }
 
+  async function visualWorkspace(owner, versions) {
+    if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(owner)) throw new Error('Sign in to save image versions.');
+    const key = ['visual-workspace', owner];
+    const tx = await startTransaction(versions === undefined ? 'readonly' : 'readwrite');
+    return new Promise((resolve, reject) => {
+      const store = tx.objectStore('accounts');
+      let existing;
+      if (versions === undefined) {
+        const request = store.get(key);
+        request.onsuccess = () => { existing = request.result; };
+      } else if (versions.length) store.put({ schemaVersion: 1, versions }, key);
+      else store.delete(key);
+      tx.oncomplete = () => resolve(existing?.schemaVersion === 1 ? existing.versions : []);
+      tx.onabort = () => reject(tx.error || new Error('Visual workspace storage was interrupted.'));
+    });
+  }
+
   window.LakeSessionStore = { read, write, upsert, readTideIds, readTide, readTideOverview, toTideOverview, isTideOverview,
     portableImport, mergeBackup, stagePackage, takePackage, getStorageGeneration, getSyncBase, saveSyncBase,
-    readCrewMemory, updateCrewMemory, applySync, applyTideSync };
+    readCrewMemory, updateCrewMemory, applySync, applyTideSync, visualWorkspace };
 })();

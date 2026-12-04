@@ -30,6 +30,9 @@ const audioRoutes = require('./routes/audio');
 const { createAccountRouter } = require('./routes/account');
 const { createConfluenceRouter } = require('./routes/confluence');
 const { createSynthesis } = require('./confluence/synthesis');
+const { createLiveVoiceRouter } = require('./routes/live-voice');
+const { createActionCenterRouter } = require('./action-center/router');
+const { createVisualRouter } = require('./routes/visual');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -131,7 +134,11 @@ app.use('/api/email', emailRoutes);
 // ✅ Shared sessions - PUBLIC - anyone with link can view
 app.use('/share', shareRoutes);
 app.use('/audio', audioRoutes);
-app.use(createConfluenceRouter({ authenticate: account.useSession, synthesize: createSynthesis() }));
+const confluence = createConfluenceRouter({ authenticate: account.useSession, synthesize: createSynthesis() });
+app.use(confluence);
+app.use('/live-voice', createLiveVoiceRouter({ authenticate: account.useSession }));
+app.use('/action-center', createActionCenterRouter({ authenticate: account.useSession }));
+app.use('/visual', createVisualRouter({ authenticate: account.useSession }));
 
 // Health check - includes OpenAI model info
 app.get('/health', (req, res) => {
@@ -214,6 +221,7 @@ app.use(errorHandler);
 // START SERVER
 // ============================================
 app.listen(config.port, () => {
+  confluence.startSourceJobWorker();
   console.log('');
   console.log('========================================================');
   console.log('  🌊 The Great Lake Bot  v1.3.0');

@@ -1,0 +1,105 @@
+:root {
+  color-scheme: dark;
+  font: 16px/1.5 system-ui, sans-serif;
+  --page: #0d1724;
+  --surface: #111f30;
+  --edge: #2b4665;
+  --text: #e2edf8;
+  --muted: #9cb4cc;
+  --blue: #80c4f5;
+  --primary: #61b2ef;
+  --focus: #aadeff;
+  background: var(--page);
+  color: var(--text);
+}
+
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin: 0 }
+main { width: min(62rem, 100%); margin: auto; padding: 1.25rem clamp(.9rem, 4vw, 2.5rem) 2rem }
+a { color: var(--blue); text-underline-offset: .2em }
+h1, h2, h3, p { margin: 0 }
+h1 { font-size: clamp(1.8rem, 4vw, 2.6rem); line-height: 1.15 }
+h2 { font-size: 1.15rem }
+h3 { font-size: 1rem }
+
+.page-header, .title-row, .toolbar, .controls, .feedback {
+  display: flex; gap: .7rem; flex-wrap: wrap; align-items: center;
+}
+.page-header, .title-row { justify-content: space-between }
+.page-header { padding: .1rem 0 1.2rem; border-bottom: 1px solid var(--edge) }
+.home { display: inline-flex; align-items: center; gap: .53rem; text-decoration: none; font-weight: 700 }
+.home img { border-radius: .36rem }
+.title-row { margin: 1.45rem 0 1.2rem }
+
+button, input, select, textarea {
+  font: inherit; min-height: 2.75rem; color: var(--text); background: #101d2e;
+  border: 1px solid var(--edge); border-radius: .5rem; padding: .45rem .65rem;
+}
+button { cursor: pointer }
+button:hover, button[aria-pressed="true"] { background: #213b55; border-color: var(--blue) }
+button:disabled { opacity: .54; cursor: default }
+.primary { color: #081a2a; background: var(--primary); border-color: var(--primary); font-weight: 700 }
+.primary:hover { color: #081a2a; background: #96d5fa }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px }
+.panel, .task-row { border: 1px solid var(--edge); background: var(--surface); border-radius: .7rem }
+.panel { padding: clamp(.85rem, 3vw, 1.25rem); margin: .8rem 0 1.1rem }
+.panel > * + * { margin-top: .7rem }
+.muted, .metadata, .task-status, time { color: var(--muted) }
+.muted { font-size: .92rem }
+.views { display: flex; gap: .44rem; flex-wrap: wrap; margin-bottom: 1rem }
+.views button { white-space: nowrap }
+.view-count { padding-left: .45rem; color: var(--muted); font-variant-numeric: tabular-nums }
+.toolbar { margin-bottom: 1rem }
+.search { flex: 1 1 15rem }
+.search input { width: 100% }
+.feedback { padding: .55rem .72rem; background: #112b44; border-radius: .5rem; margin: .8rem 0 }
+.feedback p { flex: 1 1 12rem }
+.tasks { display: grid; gap: .62rem; list-style: none; padding: 0; margin: .7rem 0 }
+.task-row { padding: .72rem }
+.task-main { display: flex; gap: .62rem; align-items: start }
+.task-text { min-width: 0; flex: 1; overflow-wrap: anywhere }
+.task-text h3 { padding-top: .15rem }
+.task-text p { margin-top: .15rem }
+.metadata, .task-status { font-size: .86rem }
+.task-status { color: var(--blue) }
+.is-resolved .task-text h3 { text-decoration: line-through; color: var(--muted) }
+.task-edit { font-size: .88rem; min-height: 2.5rem }
+.completion { display: inline-grid; place-items: center; min-width: 2.55rem; background: transparent; border-color: transparent; padding: .3rem }
+.completion span {
+  display: inline-grid; place-items: center; width: 1.55rem; height: 1.55rem;
+  border: 2px solid var(--blue); border-radius: 50%;
+}
+.completion[aria-checked="true"] span { color: #081a2a; background: var(--blue); font-weight: 800 }
+.selector { width: 1.25rem; min-height: 2.55rem; accent-color: var(--primary); margin: 0 .1rem }
+.task-context { padding: .4rem 0 0 3.16rem; overflow-wrap: anywhere }
+.task-context > * { margin-top: .4rem }
+summary { cursor: pointer; color: var(--blue); padding: .3rem 0 }
+.sources { display: grid; gap: .5rem; list-style: none; margin: .5rem 0; padding: 0 }
+.sources li, .proposal { padding: .6rem .7rem; border: 1px solid var(--edge); border-radius: .55rem }
+.sources blockquote { margin: .3rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere }
+.proposal { margin-top: .65rem }
+.proposal > * + * { margin-top: .38rem }
+details p { white-space: pre-wrap; overflow-wrap: anywhere }
+footer { margin: 1.75rem 0 0; font-size: .86rem }
+dialog { width: min(34rem, calc(100% - 1.5rem)); max-height: 90dvh; padding: 1.1rem; color: var(--text); background: var(--surface);
+  border: 1px solid var(--edge); border-radius: .8rem }
+dialog::backdrop { background: #07101cbb }
+dialog .title-row { margin: 0 }
+dialog form, dialog label, .field { display: grid; gap: .5rem }
+dialog form { gap: .8rem }
+dialog input, dialog select, dialog textarea { width: 100% }
+.fields { display: grid; gap: .64rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)) }
+#bulk-actions { margin-bottom: 1rem }
+#empty-state { margin-top: .65rem }
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+
+@media (max-width: 30rem) {
+  .title-row { flex-wrap: nowrap }
+  .views { flex-wrap: nowrap; overflow: auto; padding: .14rem .2rem .45rem; margin-inline: -.2rem }
+  .task-row { padding: .52rem }
+  .task-main { gap: .3rem }
+  .task-context { padding-left: 2.9rem }
+}
