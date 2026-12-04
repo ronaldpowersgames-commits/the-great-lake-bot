@@ -50,6 +50,7 @@ const account = { id: owner, email: 'source-browser@example.test', name: 'Lake F
     await page.getByRole('button', { name: 'Save workspace on this device' }).click();
     await page.getByText('Workspace saved on this device.').waitFor();
     await page.reload();
+    await page.getByText('Based on Version 1').waitFor();
     assert.equal(await page.getByText('Based on Version 1').count(), 1);
     assert.equal(await page.getByRole('heading', { name: 'Version 1', exact: true }).count(), 1);
 
@@ -75,10 +76,22 @@ const account = { id: owner, email: 'source-browser@example.test', name: 'Lake F
     await page.goto(base + '/?tide=live_browser-fixture');
     await page.getByText('Yes, confirmed.', { exact: true }).waitFor();
 
-    const provider = { id: 'slack', label: 'Slack', account: 'Fixture', status: 'connected', capabilities: { search: 'authenticated' } };
-    const catalog = { ready: true, provider: [provider], restricted: [], source: { status: 'setup_required' }, scheduledSearches: true, synthesisProviders: ['slack'] };
-    await page.route('**/connections/catalog', route => route.fulfill({ json: catalog }));
-    await page.route('**/connections', route => route.fulfill({ json: catalog }));
+    const slack = { id: 'slack', label: 'Slack', account: 'Fixture', status: 'connected', capabilities: { search: 'authenticated' } };
+    const gmail = { id: 'gmail', label: 'Gmail', status: 'setup_required', capabilities: { search: 'setup_required' } };
+    const teams = { id: 'teams', label: 'Microsoft Teams', status: 'authorization_required', capabilities: { search: 'authorization_required' } };
+    const catalog = { ready: true, restricted: [], source: 'setup_required', scheduledSearches: true, synthesisProviders: ['slack'] };
+    let teamsConnected = false;
+    await page.route('**/connections/catalog', route => route.fulfill({ json: { ...catalog, provider: [gmail, teams] } }));
+    await page.route('**/connections', route => route.fulfill({ json: {
+      ...catalog, source: { status: catalog.source }, provider: [slack, gmail, teamsConnected ? {
+        ...teams, status: 'connected', account: 'Fixture Teams work account', capabilities: { search: 'authenticated' }
+      } : teams]
+    } }));
+    await page.route('**/connections/oauth/teams', route => {
+      assert.equal(route.request().method(), 'POST');
+      teamsConnected = true;
+      return route.fulfill({ json: { url: base + '/connections.html?status=connected' } });
+    });
     await page.route('**/connections/jobs', route => route.fulfill({ json: { jobs: [] } }));
     const projects = [];
     await page.route('**/connections/projects', route => {
@@ -92,6 +105,14 @@ const account = { id: owner, email: 'source-browser@example.test', name: 'Lake F
     });
     await page.evaluate(() => openProjectForTide());
     await page.getByText('Linked to a Tide in your Lake account.').waitFor();
+    const topConnect = page.getByRole('link', { name: 'Connect accounts', exact: true });
+    assert.equal(await topConnect.getAttribute('href'), '#direct-connections');
+    await topConnect.click();
+    await page.locator('#linked-accounts').getByRole('heading', { name: 'Slack' }).waitFor();
+    assert.equal(await page.locator('#provider-gmail').getByText('Setup needed').isVisible(), true);
+    assert.equal(await page.getByRole('button', { name: 'Connect Gmail' }).count(), 0);
+    const pairingConnect = page.getByRole('link', { name: 'Connect apps for read access' });
+    assert.equal(await pairingConnect.getAttribute('href'), '#direct-connections');
     await page.getByLabel('Project name').fill('Fixture rehearsal');
     await page.getByLabel('Next step').fill('Confirm the room.');
     await page.getByRole('button', { name: 'Save project' }).click();
@@ -99,7 +120,32 @@ const account = { id: owner, email: 'source-browser@example.test', name: 'Lake F
     await page.getByRole('button', { name: 'Use in a Tide' }).click();
     await page.locator('#filesPreviewContainer').getByText('lake-source-project.txt', { exact: true }).waitFor();
     assert.match(await page.evaluate(() => selectedFiles[0].text()), /Fixture rehearsal/);
+    await page.goto(base + '/connections.html#source');
+    await pairingConnect.click();
+    await page.getByRole('button', { name: 'Connect Microsoft Teams' }).click();
+    await page.getByText('Fixture Teams work account', { exact: true }).waitFor();
+    await page.waitForFunction(() => document.activeElement?.id === 'provider-teams');
+    await page.getByRole('link', { name: 'Search linked apps' }).click();
+    await page.getByLabel('Slack search').waitFor();
+    await page.getByLabel('Microsoft Teams search').waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+    const requiresSetup = {
+      ...catalog, provider: [gmail, { ...teams, status: 'setup_required' }], source: { status: catalog.source }
+    };
+    await page.route('**/connections', route => route.fulfill({ json: requiresSetup }));
+    await page.goto(base);
+    await page.waitForFunction(expected => verifiedLakeAccount === expected, owner);
+    assert.equal(await page.evaluate(() => selectedFiles.length), 0);
+    await page.getByRole('button', { name: 'Sources ▾', exact: true }).click();
+    const composerConnect = page.locator('#sourceMenu').getByRole('link', { name: 'Connect accounts' });
+    assert.equal(await composerConnect.getAttribute('href'), '/connections.html#direct-connections');
+    await composerConnect.click();
+    await page.waitForURL(base + '/connections.html#direct-connections');
+    await page.getByRole('heading', { name: 'Connect accounts' }).waitFor();
+    await page.getByText('Set up an app connection for this Lake to enable its Connect button.').waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Connect Microsoft Teams' }).count(), 0);
+    assert.equal(await page.locator('#linked-accounts').isVisible(), false);
     assert.deepEqual(errors, []);
-    console.log('Mobile browser acceptance passed for Visual Studio, Live Voice Tide persistence, and Lake SOURCE project handoff.');
+    console.log('Mobile browser acceptance passed for Visual Studio, Live Voice Tide persistence, Lake SOURCE account linking, and project handoff.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

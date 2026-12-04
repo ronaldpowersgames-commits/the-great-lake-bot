@@ -20,7 +20,7 @@ Saved Lake data passes through the Lake server and is encrypted before storage i
 
 1. In the Lake’s Supabase project, run [the Confluence SQL](../supabase/confluence.sql). Configure Email Auth and allow the exact Lake callback, such as https://the-great-lake-bot.onrender.com/account/callback. The default Supabase sender has recipient and rate limits. Use an authorized test address or configure SMTP.
 2. On Render set APP_ORIGIN to the exact HTTPS origin without a trailing slash. Set SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, CONFLUENCE_SUPABASE_SECRET and CONFLUENCE_ENCRYPTION_KEY. The Supabase secret is a server-only secret API key or legacy service-role key. Generate the encryption key with the command below and keep it with the deployment secrets. Back it up before storing any connections. Existing rows require the same key to decrypt.
-3. Register the Slack and Google apps using the instructions below, then set their client IDs and secrets. Start with a private test workspace and mailbox. Open Connection Hub, sign in through the email link in the same browser, and authorize one account per provider. Run **Test connection** and then a known historical query for each.
+3. Register the providers you want to connect using the instructions below, then set their client IDs and secrets. Open **Lake SOURCE → Connect accounts**, sign in, and authorize one account per provider. Run **Test connection** and then a known historical query for each.
 4. Keep the account and connector secrets separate for each deployment. Preview callback URLs must correspond to that preview’s APP_ORIGIN.
 
 ### Lake-branded sign-in email
@@ -60,6 +60,16 @@ Complete the applicable Google verification and review the Limited Use, hosting 
 - [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy)
 - [Gmail MCP setup](https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server)
 
+### Microsoft Teams
+
+Register a Web app in Microsoft Entra with the exact redirect URI `APP_ORIGIN` plus `/connections/oauth/teams/callback`. Add Microsoft Graph delegated permissions `Chat.Read` and `User.Read`. Set `TEAMS_CLIENT_ID` and `TEAMS_CLIENT_SECRET` as server secrets in Render. For a single-tenant registration, set `TEAMS_TENANT_ID` to the directory ID. Leave it blank for a multitenant registration that accepts work and school accounts. Your organization’s consent policy may require an administrator to approve the app.
+
+The connector uses Microsoft Graph to search available Teams messages, list recent chat previews and page through conversations. Microsoft controls which messages the account can see. Disconnect removes the Lake’s stored grant. Use the Microsoft account or organization’s app settings to withdraw the provider grant as well. Enable `CONFLUENCE_TEAMS_SYNTHESIS=true` only if the organization permits excerpts to be sent to the configured model provider for analysis.
+
+- [Microsoft OAuth authorization code flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow)
+- [Microsoft Graph Teams message search](https://learn.microsoft.com/en-us/graph/search-concept-chat-messages)
+- [Microsoft Graph chat messages](https://learn.microsoft.com/en-us/graph/api/chat-list-messages)
+
 ### Instagram and Facebook
 
 - **Instagram Professional.** Configure Business Login for Instagram in a Meta app, register APP_ORIGIN + /connections/oauth/instagram/callback, and set INSTAGRAM_CLIENT_ID and INSTAGRAM_CLIENT_SECRET to the Instagram app credentials. Grant instagram_business_basic to browse and search available media captions. To also browse available conversations and read threads, enable the applicable Meta messaging setup and grant instagram_business_manage_messages, then set INSTAGRAM_ENABLE_INBOX=true.
@@ -74,7 +84,7 @@ Meta controls eligibility and App Review. Both connectors read only available da
 
 ### Additional candidates
 
-Microsoft Graph and Google Workspace APIs are candidates for separate delegated adapters with their own consent scopes. Personal WhatsApp has a browser-local text-export workflow. Meta’s WhatsApp Business Platform is a distinct business messaging integration. Android SMS/MMS permissions are subject to the device and Google Play requirements, and RCS access depends on the device and messaging platform. Apple Messages extensions run in the supported Messages app context.
+Outlook Mail and additional Google Workspace services require their own delegated scopes and adapters. Personal WhatsApp has a browser-local text-export workflow. Meta’s WhatsApp Business Platform is a distinct business messaging integration. Android SMS/MMS permissions are subject to the device and Google Play requirements, and RCS access depends on the device and messaging platform. Apple Messages extensions run in the supported Messages app context.
 
 - [Microsoft Graph](https://learn.microsoft.com/en-us/graph/)
 - [Google Drive API](https://developers.google.com/workspace/drive/api/guides/about-sdk)

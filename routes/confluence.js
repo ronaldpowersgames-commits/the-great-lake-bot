@@ -15,7 +15,7 @@ const restricted = [
   { id: 'whatsapp', label: 'Personal WhatsApp', status: 'import_only' },
   { id: 'contacts', label: 'Phone contacts', status: 'device_access_required' },
   { id: 'linkedin', label: 'LinkedIn', status: 'unavailable' },
-  { id: 'microsoft', label: 'Microsoft 365', status: 'unavailable' },
+  { id: 'outlook', label: 'Outlook Mail', status: 'unavailable' },
   { id: 'sms', label: 'SMS, MMS and RCS', status: 'device_access_required' },
   { id: 'imessage', label: 'iMessage', status: 'unavailable' }
 ];
@@ -27,7 +27,10 @@ function createConfluenceRouter({ authenticate, env = process.env, fetchImpl = f
   const secure = env.NODE_ENV === 'production';
   const origin = env.APP_ORIGIN || (!secure ? 'http://localhost:' + (env.PORT || '3000') : '');
   const ready = Boolean(origin && vault.enabled);
-  const synthesisProviders = synthesize ? ['slack', ...(env.CONFLUENCE_GMAIL_SYNTHESIS === 'true' ? ['gmail'] : [])] : [];
+  const synthesisProviders = synthesize ? ['slack',
+    ...(env.CONFLUENCE_GMAIL_SYNTHESIS === 'true' ? ['gmail'] : []),
+    ...(env.CONFLUENCE_TEAMS_SYNTHESIS === 'true' ? ['teams'] : [])
+  ] : [];
   const refreshes = new Map();
   const cookieOptions = { httpOnly: true, secure, sameSite: 'lax', path: '/' };
   const callback = id => origin + '/connections/oauth/' + id + '/callback';

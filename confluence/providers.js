@@ -1,5 +1,6 @@
 const { createHash, randomBytes } = require('node:crypto');
 const { createMetaProviders } = require('./meta');
+const { createTeamsProvider } = require('./teams');
 
 const gmailScope = 'https://www.googleapis.com/auth/gmail.readonly';
 const gmailRoot = 'https://gmail.googleapis.com/gmail/v1/users/me';
@@ -15,13 +16,16 @@ class ConnectionError extends Error {
   }
 }
 
-async function request(fetchImpl, url, { token, form, method, slack = false, meta = false, allowEmpty = false } = {}) {
+async function request(fetchImpl, url, { token, form, json, method, slack = false, meta = false, allowEmpty = false } = {}) {
   let response;
+  const headers = {};
+  if (token) headers.Authorization = 'Bearer ' + token;
+  if (json) headers['Content-Type'] = 'application/json';
   try {
     response = await fetchImpl(url, {
-      method: method || (form ? 'POST' : 'GET'),
+      method: method || (form || json ? 'POST' : 'GET'),
       ...(form && { body: form instanceof FormData ? form : new URLSearchParams(form) }),
-      ...(token && { headers: { Authorization: 'Bearer ' + token } }),
+      ...(json && { body: JSON.stringify(json) }), headers,
       redirect: 'error',
       signal: AbortSignal.timeout(12000)
     });
@@ -242,9 +246,10 @@ function createProviders(env = process.env, fetchImpl = fetch) {
       if (result.revoked !== true) throw new ConnectionError('revocation_unconfirmed');
     }
   };
-  return { gmail, slack, ...createMetaProviders(env, {
+  const helpers = {
     request: (url, options) => request(fetchImpl, url, options), endpoint, timestamp, ConnectionError
-  }) };
+  };
+  return { gmail, slack, teams: createTeamsProvider(env, helpers), ...createMetaProviders(env, helpers) };
 }
 
 function oauthProof() {

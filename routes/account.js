@@ -42,7 +42,7 @@ function createAccountRouter({ url = process.env.SUPABASE_URL, key = process.env
     Object.values(passkeyCookies).forEach(name => res.clearCookie(name, cookieOptions));
   }
   function clearConnectorProof(res) {
-    for (const provider of ['gmail', 'slack', 'instagram', 'facebook']) {
+    for (const provider of ['gmail', 'slack', 'teams', 'instagram', 'facebook']) {
       res.clearCookie((secure ? '__Host-' : '') + 'confluence-' + provider, pendingOptions);
     }
   }

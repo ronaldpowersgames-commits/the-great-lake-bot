@@ -28,6 +28,16 @@ const gmailMessage = {
     parts: [{ mimeType: 'text/plain', body: { data: Buffer.from('The supplier confirmed execution.').toString('base64url') } },
       { mimeType: 'text/plain', filename: 'confirmation.txt', body: { attachmentId: 'file-1', size: 9 } }] }
 };
+const teamsChat = '19:source-team@thread.v2';
+const teamsThreadPath = '/v1.0/chats/' + encodeURIComponent(teamsChat) + '/messages';
+const teamsMessage = {
+  id: 'teams-message', chatId: teamsChat, createdDateTime: instant,
+  webUrl: 'https://teams.microsoft.com/l/message/' + encodeURIComponent(teamsChat) + '/teams-message',
+  from: { user: { id: 'team-member', displayName: 'Teammate' } },
+  body: { contentType: 'html', content: '<p>Reviewed the latest plan.</p>' }
+};
+const teamsOlderMessage = { ...teamsMessage, id: 'teams-older-message',
+  body: { contentType: 'text', content: 'Earlier plan.' } };
 
 function fakeServices() {
   const rows = [];
@@ -192,6 +202,50 @@ function fakeServices() {
       if (url.pathname.endsWith('/chat.getPermalink')) return json({ ok: true, permalink: 'https://vendor.slack.com/archives/C123/p1748790000000001' });
       if (url.pathname.endsWith('/auth.revoke')) return json({ ok: true, revoked: true });
     }
+    if (url.host === 'login.microsoftonline.com') {
+      assert.equal(url.pathname, '/organizations/oauth2/v2.0/token');
+      assert.equal(method, 'POST');
+      const form = new URLSearchParams(init.body);
+      assert.equal(form.get('client_id'), 'teams-client');
+      assert.equal(form.get('client_secret'), 'teams-secret');
+      if (form.get('grant_type') === 'authorization_code') {
+        assert.equal(form.get('code'), 'teams-code');
+        assert.match(form.get('code_verifier'), /^[\w-]{43}$/);
+        assert.match(form.get('redirect_uri'), /\/connections\/oauth\/teams\/callback$/);
+        options.teamsProof = createHash('sha256').update(form.get('code_verifier')).digest('base64url');
+      } else {
+        assert.equal(form.get('grant_type'), 'refresh_token');
+        assert.equal(form.get('refresh_token'), 'teams-refresh');
+      }
+      return json({ access_token: 'teams-grant', refresh_token: 'teams-refresh', expires_in: 3600,
+        scope: options.teamsMissingScope ? 'User.Read' : 'Chat.Read User.Read' });
+    }
+    if (url.host === 'graph.microsoft.com') {
+      assert.equal(bearer, 'Bearer teams-grant');
+      if (url.pathname === '/v1.0/me') return json({ id: 'teams-user', displayName: 'Authorized User',
+        mail: 'verified@teams.example', userPrincipalName: 'principal@teams.example' });
+      if (url.pathname === '/v1.0/search/query') {
+        assert.equal(method, 'POST');
+        const { requests } = JSON.parse(init.body);
+        assert.deepEqual(requests[0].entityTypes, ['chatMessage']);
+        assert.equal(requests[0].query.queryString, 'latest plan');
+        const next = requests[0].from === 15;
+        const message = next ? teamsOlderMessage : teamsMessage;
+        return json({ value: [{ hitsContainers: [{ moreResultsAvailable: !next, total: 1,
+          hits: [{ hitId: message.id, resource: message }] }] }] });
+      }
+      if (url.pathname === '/v1.0/chats') {
+        assert.match(url.searchParams.get('$expand') || '', /lastMessagePreview/);
+        return json({ value: [{ id: teamsChat, topic: 'Planning', chatType: 'group', webUrl: teamsMessage.webUrl,
+          lastUpdatedDateTime: instant, lastMessagePreview: teamsMessage }] });
+      }
+      if (decodeURIComponent(url.pathname) === decodeURIComponent(teamsThreadPath)) {
+        const next = url.searchParams.has('$skiptoken');
+        if (next) assert.equal(url.searchParams.get('$top'), '2');
+        return json({ value: [next ? teamsOlderMessage : teamsMessage],
+          ...(next ? {} : { '@odata.nextLink': 'https://graph.microsoft.com/v1.0/chats/' + teamsChat + '/messages?$top=2&$skiptoken=older' }) });
+      }
+    }
     if (url.host === 'source.example') {
       assert.equal(bearer, 'Bearer ' + outgoingToken);
       if (url.pathname.endsWith('/health')) return json({ schema_version: 1, system: 'source', status: 'authorized' });
@@ -270,6 +324,7 @@ test('verified Lake accounts alone can authorize, retrieve and revoke Slack and 
   assert.equal((await api('/connections', { session: null })).status, 401);
   assert.equal((await api('/connections/oauth/gmail', { body: {}, origin: 'https://another.example' })).status, 403);
   assert.equal((await api('/connections/catalog', { session: null })).data.restricted[0].status, 'import_only');
+  assert.equal((await api('/connections/oauth/teams', { body: {} })).data.error, 'provider_not_configured');
   fake.options.expire = true;
   const gmailOauth = await authorize('gmail');
   assert.equal(gmailOauth.searchParams.get('code_challenge_method'), 'S256');
@@ -814,4 +869,78 @@ test('Meta connects Instagram Professional and one authorized Facebook Page with
   assert.equal(JSON.stringify(fake.rows).includes('fb-user'), false);
   assert.equal(JSON.stringify(fake.rows).includes('ig-long'), false);
   assert.equal((await api('/connections/provider/facebook/disconnect', { body: {} })).data.revocation, 'confirmed');
+});
+
+test('Teams authorizes delegated read access and keeps each account’s chat search and history separate', async t => {
+  const { api, authorize, fake, runs } = await fixture(t, { TEAMS_CLIENT_ID: 'teams-client', TEAMS_CLIENT_SECRET: 'teams-secret' });
+  const prefix = '/connections/provider/teams';
+  const catalog = await api('/connections/catalog', { session: null });
+  assert.equal(catalog.data.provider.find(provider => provider.id === 'teams').status, 'authorization_required');
+  assert.equal((await api('/connections/oauth/teams', { body: {}, session: null })).status, 401);
+
+  const start = await api('/connections/oauth/teams', { body: {} });
+  const proof = start.headers.get('set-cookie').split(';')[0];
+  const state = new URL(start.data.url).searchParams.get('state');
+  fake.options.teamsMissingScope = true;
+  const denied = await api('/connections/oauth/teams/callback?code=teams-code&state=' + state, { cookies: proof });
+  assert.match(denied.headers.get('location'), /connection-failed/);
+  assert.ok(!fake.calls.some(call => new URL(call.url).host === 'graph.microsoft.com'));
+  fake.options.teamsMissingScope = false;
+
+  const oauth = await authorize('teams');
+  assert.equal(oauth.origin, 'https://login.microsoftonline.com');
+  assert.equal(oauth.pathname, '/organizations/oauth2/v2.0/authorize');
+  assert.equal(oauth.searchParams.get('code_challenge_method'), 'S256');
+  assert.equal(oauth.searchParams.get('code_challenge'), fake.options.teamsProof);
+  const scopes = oauth.searchParams.get('scope').split(' ').map(scope => scope.split('/').at(-1).toLowerCase());
+  assert.ok(['chat.read', 'user.read', 'offline_access'].every(scope => scopes.includes(scope)));
+  assert.ok(scopes.every(scope => !/write|\.all$/.test(scope)));
+
+  const hub = (await api('/connections')).data;
+  assert.equal(hub.provider.find(provider => provider.id === 'teams').status, 'connected');
+  assert.ok(!hub.synthesisProviders.includes('teams'));
+  const otherHub = (await api('/connections', { session: 'lake-second' })).data;
+  assert.equal(otherHub.provider.find(provider => provider.id === 'teams').status, 'authorization_required');
+  assert.equal((await api(prefix + '/inbox', { body: {}, session: 'lake-second' })).status, 409);
+
+  const inbox = await api(prefix + '/inbox', { body: {} });
+  assert.equal(inbox.status, 200);
+  assert.equal(inbox.data.records[0].threadId, teamsChat);
+  const search = await api(prefix + '/search', { body: { query: 'latest plan' } });
+  assert.equal(search.status, 200);
+  assert.equal(search.data.records[0].permission, 'read_only');
+  assert.equal(search.data.records[0].threadId, teamsChat);
+  assert.match(search.data.records[0].text, /Reviewed the latest plan/);
+  const moreSearch = await api(prefix + '/search', { body: { query: 'latest plan', cursor: search.data.cursor } });
+  assert.equal(moreSearch.data.cursor, null);
+  assert.equal(moreSearch.data.records[0].text, 'Earlier plan.');
+  const discussion = await api(prefix + '/thread', { body: { threadId: teamsChat } });
+  assert.equal(discussion.status, 200);
+  assert.ok(discussion.data.cursor);
+  const older = await api(prefix + '/thread', { body: { threadId: teamsChat, cursor: discussion.data.cursor } });
+  assert.equal(older.data.cursor, null);
+  assert.equal(older.data.records[0].text, 'Earlier plan.');
+
+  const nonGraphCursor = 'https://unrelated.example' + teamsThreadPath + '?$skiptoken=older';
+  const wrongChatCursor = 'https://graph.microsoft.com/v1.0/chats/19:another-chat@thread.v2/messages?$skiptoken=older';
+  for (const cursor of [nonGraphCursor, wrongChatCursor]) {
+    const invalid = await api(prefix + '/thread', { body: { threadId: teamsChat, cursor } });
+    assert.equal(invalid.status, 400);
+  }
+  assert.ok(!fake.calls.some(call => new URL(call.url).host === 'unrelated.example' || call.url.includes('another-chat')));
+  const investigation = await api('/connections/investigate', { body: {
+    question: 'What did the team say?', analyze: true, queries: [{ provider: 'teams', query: 'latest plan' }]
+  } });
+  assert.equal(investigation.data.synthesisError, 'synthesis_source_disabled');
+  assert.ok(investigation.data.records.length);
+  assert.equal(runs.length, 0);
+
+  assert.equal((await api(prefix + '/pause', { body: { paused: true } })).status, 200);
+  assert.equal((await api(prefix + '/inbox', { body: {} })).data.error, 'paused');
+  assert.equal((await api(prefix + '/pause', { body: { paused: false } })).status, 200);
+  assert.equal((await api(prefix + '/disconnect', { body: {} })).data.revocation, 'unconfirmed');
+  assert.equal((await api(prefix + '/inbox', { body: {} })).data.error, 'authorization_required');
+  assert.ok(!JSON.stringify(fake.rows).includes('teams-grant'));
+  const outcome = await api('/account/logout', { body: {} });
+  assert.match(outcome.headers.get('set-cookie'), /confluence-teams=;[^,]*Expires=Thu, 01 Jan 1970/);
 });

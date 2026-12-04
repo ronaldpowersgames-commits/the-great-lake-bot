@@ -530,11 +530,19 @@ select option, select optgroup { background-color:var(--dock-bg); color:var(--te
   margin-top: 4px; margin-bottom: 4px;
 }
 .welcome-prompts-grid {
-  display: grid; grid-template-columns: 1fr 1fr; gap: 7px;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px;
   width: 100%; box-sizing: border-box;
 }
 .prompt-group-scroll { height: 128px; overflow-y: auto; overflow-x: hidden; scroll-snap-type: y mandatory; overscroll-behavior-y: contain; scrollbar-width: thin; }
 .prompt-group-scroll .welcome-prompts-grid { height: 128px; grid-template-rows: repeat(3, 38px); scroll-snap-align: start; scroll-snap-stop: always; }
+.prompt-group-nav { display:flex; justify-content:center; gap:4px; }
+.prompt-group-nav button {
+  min-height:30px; padding:0 10px; border:1px solid transparent; border-radius:8px;
+  background:none; color:var(--text-secondary); font:inherit; font-size:11px; cursor:pointer;
+}
+.prompt-group-nav button:hover, .prompt-group-nav button[aria-current="true"] {
+  background:rgba(45,140,240,0.12); border-color:rgba(45,140,240,0.23); color:var(--lake-light);
+}
 .prompt-group-scroll, .crew-list, .past-tides, .depths-content {
   scrollbar-width: thin;
   scrollbar-color: #355773 transparent;
@@ -1447,6 +1455,7 @@ body.post-cards-open .dock-toggle { display:none!important; }
 .transcript-status[hidden] { display: none; }
 .transcript-status-text { flex: 1; min-width: 180px; font-size: 11px; color: var(--text-secondary); overflow-wrap: anywhere; }
 .source-menu .source-summary { font-size: 12px; color: var(--text-secondary); line-height: 1.45; margin-bottom: 10px; }
+.source-menu .source-accounts-link { display: block; width: fit-content; margin-bottom: 8px; text-decoration: none; }
 .source-menu .source-state { font-size: 11px; color: var(--text-secondary); margin: 3px 0 8px 20px; }
 .source-menu .source-file { border-top: 1px solid var(--dock-border); padding: 8px 0; }
 .dock-library { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -1836,7 +1845,7 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
           <button type="button" class="suggestions-toggle" id="lakeHotkeysButton" aria-expanded="false" aria-controls="lakeHotkeys" onclick="toggleLakeHotkeys()">⚡ Hotkeys ▾</button>
           <button class="quick-action-btn" onclick="tagPlayers()">🏷️ Tag Players</button>
           <button class="quick-action-btn" id="snapshotMenuButton" onclick="toggleSnapshotMenu()" aria-haspopup="menu" aria-expanded="false" aria-controls="snapshotMenu">🧰 Tools ▾</button>
-          <button class="quick-action-btn" id="sourceMenuButton" onclick="toggleSourceMenu()" aria-expanded="false" aria-controls="sourceMenu" hidden>Sources</button>
+          <button class="quick-action-btn" id="sourceMenuButton" onclick="toggleSourceMenu()" aria-expanded="false" aria-controls="sourceMenu">Sources ▾</button>
           <button class="quick-action-btn" id="downloadSnapshotButton" onclick="downloadLatestSnapshot()" title="Download the latest snapshot" aria-label="Download latest snapshot" hidden>⬇</button>
         </div>
         <div class="suggestions-list" id="lakeHotkeys"></div>
@@ -2573,7 +2582,7 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
     <div class="help-divider"></div>
     <div class="help-section">
       <div class="help-section-title">🏊 Types</div>
-      <div class="help-item"><span class="help-icon">↔️</span><div class="help-text">Swipe the homepage cards sideways to explore conversation <strong>Types</strong>, then scroll down within a Type for more prompts and a third group with coaching and Lost &amp; Found.</div></div>
+      <div class="help-item"><span class="help-icon">↔️</span><div class="help-text">Swipe the homepage cards sideways to explore conversation <strong>Types</strong>. Use <strong>Coaching</strong> for Coach and Lost &amp; Found, or <strong>More prompts</strong> for six more prompts for the selected Type.</div></div>
       <div class="help-item"><span class="help-icon">🎯</span><div class="help-text"><strong>Social</strong> reads people and relationships. <strong>Still Waters</strong> supports reflection. <strong>Internal</strong> sharpens decisions and self-knowledge. <strong>Podcast Style</strong> draws out stories. Creative and specialist Types add writing, music, drawing, leadership, and other focused starters.</div></div>
       <div class="help-item"><span class="help-icon">💼</span><div class="help-text"><strong>WORK</strong> includes <strong>Career Coach</strong> and workplace starters. Type <code>/work</code> to start Career Coach from any Tide. Open <strong>Coach</strong> or <strong>Lost &amp; Found</strong> from Tools or the third prompt group, or type <code>/coach</code> or <code>/lostfound</code>. You can add a topic after a shortcut.</div></div>
     </div>
@@ -5784,7 +5793,7 @@ const LAKE_MANUAL_PROMPT = `Write a concise practical manual for The Great Lake.
 - Homepage: the top-left wave logo returns home. The floating wave starts Ride a Wave, Splash offers a fact, Riptide asks a question, 📅 Today on the Lake helps plan the day around priorities, blockers and energy, and ♒️ Patterns Across Chats looks for recurring patterns using a sample of saved chats. The 🎤 shortcut below it opens a fresh Lake Voice session on supported browsers. Pick a mood and voice, tap Start talking, and take turns speaking with automatic replies. Tap to interrupt or end the session. The composer microphone supports editable dictation.
 - Debate Me: open the fifth homepage pair, bring a position or let the Lake offer a topic, then test your reasoning in a spirited debate. End debate gives a short debrief.\n- Mirror: open Mirror in the dock or the fifth homepage pair, choose Pure Mirror or Mirror Lab, choose a relationship/context, and confirm examples you authored. The Lake simulates your evidenced communication while you play the other person. Inspect evidence pauses; Resume continues; Break the Mirror debriefs; Exit Mirror returns to normal. Mirror Calibration compares actual examples with generated dialogue. Inside an active Mirror exercise, Blind comparison holds your actual reply on this device while the Lake generates a response from your confirmed examples and a new situation. Choose A or B, then reveal the sources. It is a local comparison, not a validated personality test. Historical replay requires exact attributed lines and marks any move into generated conversation. Fidelity stays unestablished without enough comparison evidence.\n- Moods: Drip gives an immediate minimal answer, Shallow is short and simple, Calm is reflective and digestible, Deep Dive gives careful expanded analysis, and Stormy is candid and decisive. The 🎭 menu lists codes. Use them at either end of a message and the mood stays active until changed. List /drip /drippy /drop, /shallow /splash /splashy, /calm /reg /default, /deep /deepdive /full, and /stormy /storm /choppy. Personalize explains custom triggers, for example /trigger /focus /deep and /untrigger /focus.
 - Next Waves: tap to send, hover or hold to preview, drag into the desktop composer to edit, or type /w followed by a number and choose the matching suggestion to insert the full prompt. Settings → Slash Commands lets you create, edit, disable or remove personal prompt shortcuts. /mood opens the mood picker. The desktop wheel scrolls the rail sideways. Explain collapsible reply sections and message actions.
-- Guided tools: choose Career Coach from Type: WORK or type /work. Start general Coach or Lost & Found from Tools, the third prompt group under any Type, or /coach and /lostfound. A topic can follow a shortcut. Coach and Career Coach use one question at a time. Lost & Found retraces a missing item's likely path. End coaching or End search wraps up the active mode.
+- Guided tools: choose Career Coach from Type: WORK or type /work. Start general Coach or Lost & Found from Tools, the Coaching prompt group under any Type, or /coach and /lostfound. A topic can follow a shortcut. Coach and Career Coach use one question at a time. Lost & Found retraces a missing item's likely path. End coaching or End search wraps up the active mode.
 - Creative tools: Writer, Music and Drawing Types offer starters and practice. Relevant chord replies can offer Play chords. Hotkeys can make a song, written piece, drawing concept, voluntary hypnosis script or other remix directly in the chat. Make Something From This opens a separate creative branch that draws on bounded text excerpts from the source chat.
 - Cover attachments, whole-transcript workflows, Crew and memory controls, Past Tides and Recovery, and adding the app from a mobile browser to the Home Screen. For transcripts, mention text-based PDFs as an option when preserving the readable layout helps, and numbered TXT or a split ZIP when exact text coverage matters. Explain Backup ZIP, password-protected backup and Restore backup from file. Keep the guide focused on functionality. Do not start an onboarding question or personal analysis.`;
 
@@ -6339,11 +6348,16 @@ function renderSourceControls() {
   const keyOf = file => file.data ? file.name + file.data : 'pending:' + selectedFiles.indexOf(file);
   attachments.forEach(file => sources.set(keyOf(file),file));
   const wholeContext=LakeTranscriptReview.memory(transcriptSources(),chatHistory).complete;
-  button.hidden = sources.size === 0;
-  button.textContent = `Sources ${[...sources.values()].filter(file => !file.excluded).length}/${sources.size} ▾`;
-  button.title=transcriptSources().length && localStorage.getItem(transcriptRowKey())==='true'?'Sources and hidden transcript workflow':'Choose source files for the next message';
-  menu.replaceChildren();
-  if (!sources.size) closeSourceMenu();
+  button.hidden = false;
+  const count = [...sources.values()].filter(file => !file.excluded).length;
+  button.textContent = sources.size ? `Sources ${count}/${sources.size} ▾` : 'Sources ▾';
+  button.title = transcriptSources().length && localStorage.getItem(transcriptRowKey()) === 'true' ?
+    'Sources and hidden transcript workflow' : 'Manage connected accounts and source files';
+  const connect = document.createElement('a');
+  connect.className = 'quick-action-btn source-accounts-link';
+  connect.href = '/connections.html#direct-connections';
+  connect.textContent = 'Connect accounts';
+  menu.replaceChildren(connect);
   if(sources.size) {
     const heading=document.createElement('strong');heading.textContent='Files for the next message';menu.append(heading);
     if(transcriptSources().length && localStorage.getItem(transcriptRowKey())==='true'){
@@ -9955,13 +9969,31 @@ function initCarousel() {
       }
       batch.querySelector('.batch-label').textContent=type.icon+' Type: '+type.name;
       const groups=document.createElement('div');groups.className='prompt-group-scroll';groups.tabIndex=0;
+      groups.id='typePromptGroups-'+index;
       groups.setAttribute('role','region');groups.setAttribute('aria-label',type.name+' prompt groups');
-      groups.append(batch.querySelector('.welcome-prompts-grid'));
-      const coachingGroup=makePromptGrid(type.coaching);
-      coachingGroup.setAttribute('role','group');
-      coachingGroup.setAttribute('aria-label','Coaching and Lost & Found');
-      groups.append(makePromptGrid(type.more),coachingGroup);
-      batch.append(groups);
+      const nav=document.createElement('div');nav.className='prompt-group-nav';
+      nav.setAttribute('role','group');nav.setAttribute('aria-label',type.name+' prompt pages');
+      const pages=[
+        ['Starters',batch.querySelector('.welcome-prompts-grid')],
+        ['Coaching',makePromptGrid(type.coaching)],
+        ['More prompts',makePromptGrid(type.more)]
+      ];
+      const pageButtons=pages.map(([name,grid],page)=>{
+        grid.setAttribute('role','group');
+        grid.setAttribute('aria-label',name==='Coaching'?'Coaching and Lost & Found':type.name+' '+name.toLowerCase());
+        groups.append(grid);
+        const button=document.createElement('button');button.type='button';button.textContent=name;
+        button.setAttribute('aria-controls',groups.id);
+        button.setAttribute('aria-current',String(page===0));
+        button.onclick=()=>groups.scrollTo({top:page*groups.clientHeight,behavior:'instant'});
+        nav.append(button);
+        return button;
+      });
+      groups.addEventListener('scroll',()=>{
+        const activePage=Math.round(groups.scrollTop/groups.clientHeight);
+        pageButtons.forEach((button,page)=>button.setAttribute('aria-current',String(page===activePage)));
+      },{passive:true});
+      batch.append(groups,nav);
       batch.querySelectorAll('[data-home-prompt]').forEach(button=>{button.dataset.longPressBatch=String(index);});
       track.append(batch);
     });
@@ -9984,7 +10016,7 @@ function initCarousel() {
   setupSwipe();
   enableHomepageDrag(track.closest('.prompt-carousel-container'),direction=>goToBatch(currentBatch+direction));
   initFeaturedPages();
-  document.querySelectorAll('.quick-actions,.suggestions-top-row,.prompt-group-scroll,.featured-pages').forEach(enableHorizontalRail);
+  document.querySelectorAll('.quick-actions,.suggestions-top-row,.featured-pages').forEach(enableHorizontalRail);
 }
 
 function goToBatch(index) {

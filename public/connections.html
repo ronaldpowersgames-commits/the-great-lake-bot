@@ -5,21 +5,23 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta name="color-scheme" content="dark">
-  <title>Connections · The Great Lake</title>
+  <title>Lake SOURCE · The Great Lake</title>
   <link rel="icon" href="/icon.svg">
-  <link rel="stylesheet" href="/connections.css?v=crew">
+  <link rel="stylesheet" href="/connections.css?v=source-accounts">
   <script defer src="/session-store.js?crew-storage=3"></script>
   <script defer src="/whatsapp-export.js"></script>
   <script defer src="/lake-passkeys.js"></script>
   <script defer src="/action-center-entry.js"></script>
-  <script defer src="/connections.js?v=source-jobs"></script>
+  <script defer src="/connections.js?v=source-accounts"></script>
 </head>
 <body>
 <main>
   <header>
     <a href="/">← The Great Lake</a>
-    <h1>Connection Hub</h1>
+    <h1>Lake SOURCE</h1>
     <nav class="actions" aria-label="Lake SOURCE tools">
+      <a class="connect-link" href="#direct-connections">Connect accounts</a>
+      <a id="source-search-link" class="connect-link quiet" href="#investigations" hidden>Search linked apps</a>
       <a href="/action-center.html">Action Center</a>
       <a href="/visual-studio.html">Visual Studio</a>
       <a href="/meeting-studio/">Meeting Studio</a>
@@ -27,13 +29,12 @@
     <div id="crew-entry" hidden>
       <p>Your Crew profile links help you find people. Here you can authorize accounts you want The Lake to read.</p>
       <nav class="actions" aria-label="Account access">
-        <a href="#direct-connections">Direct connections</a>
         <a href="#source">Share with Lake SOURCE</a>
       </nav>
     </div>
     <p id="notice" role="status" aria-live="polite"></p>
   </header>
-  <section id="account" aria-labelledby="account-title">
+  <section id="account" aria-labelledby="account-title" tabindex="-1">
     <h2 id="account-title">Lake account</h2>
     <p id="account-status">Checking account…</p>
     <form id="sign-in" hidden>
@@ -47,21 +48,18 @@
     </form>
     <button id="sign-out" type="button" hidden>Sign out</button>
   </section>
-  <section aria-labelledby="lake-package-title">
-    <h2 id="lake-package-title">Import a Lake package</h2>
-    <p>Open a unified Lake ZIP, full backup, or portable package. You’ll review the import in your local Lake profile.</p>
-    <form id="lake-package-import">
-      <label for="lake-package-file">Lake package</label>
-      <input id="lake-package-file" type="file" accept=".zip,.lake,.json,application/zip,application/json" required>
-      <button>Continue in The Lake</button>
-    </form>
-  </section>
-  <section id="direct-connections" aria-labelledby="providers-title">
-    <h2 id="providers-title">Direct connections</h2>
-    <p>Authorize read-only access on the provider’s sign-in page, then use the Hub to read available messages. You can pause or disconnect an account here.</p>
-    <p class="muted">Search results stay in this session until you choose to use them. Activity history records access without storing queries or message text.</p>
-    <p id="provider-setup-note" class="muted" hidden>The Lake needs provider setup before you can authorize an account.</p>
+  <section id="direct-connections" aria-labelledby="providers-title" tabindex="-1">
+    <h2 id="providers-title">Connect accounts</h2>
+    <p>Give The Lake read-only access through each app’s own sign-in and consent screen. You control which accounts are linked and can pause or disconnect them here.</p>
+    <p id="provider-availability" role="status">Checking app connections…</p>
+    <a id="provider-sign-in" class="connect-link quiet" href="#account" hidden>Sign in to connect accounts</a>
+    <div id="linked-accounts" class="provider-group" hidden>
+      <h3>Linked accounts</h3>
+      <div id="linked-providers" class="cards"></div>
+    </div>
     <div id="providers" class="cards"></div>
+    <p class="muted provider-note">Each provider controls which messages and files can be read. On-demand search results stay in this session until you choose to use them.</p>
+    <a href="#restricted">View other apps and import options</a>
   </section>
   <section id="investigations" hidden aria-labelledby="investigation-title">
     <h2 id="investigation-title">Investigate</h2>
@@ -119,9 +117,10 @@
     <div id="source-project-list" class="cards"></div>
     <div class="actions"><button id="source-project-export" type="button" hidden>Export projects as JSON</button></div>
   </section>
-  <section id="source" hidden aria-labelledby="source-title">
-    <h2 id="source-title">Lake SOURCE · Pairing and shared context</h2>
-    <p>Pair with a SOURCE service to share context you select and review incoming observations. Use Direct connections above to read from your linked accounts.</p>
+  <section id="source" aria-labelledby="source-title" tabindex="-1">
+    <h2 id="source-title">Pair a SOURCE workspace</h2>
+    <p>Pair with another SOURCE service to share selected context and review incoming observations.</p>
+    <a class="connect-link quiet" href="#direct-connections">Connect apps for read access</a>
     <p id="source-status"></p>
     <div id="source-controls" hidden>
       <div id="source-actions" class="actions"></div>
@@ -147,8 +146,18 @@
   </section>
   <section id="activity" hidden aria-labelledby="activity-title">
     <h2 id="activity-title">Recent access</h2>
+    <p class="muted">Activity records account access without storing queries or message text.</p>
     <button id="show-activity" type="button">Load activity</button>
     <div id="audit-log"></div>
+  </section>
+  <section aria-labelledby="lake-package-title">
+    <h2 id="lake-package-title">Import a Lake package</h2>
+    <p>Open a unified Lake ZIP, full backup, or portable package. You’ll review the import in your local Lake profile.</p>
+    <form id="lake-package-import">
+      <label for="lake-package-file">Lake package</label>
+      <input id="lake-package-file" type="file" accept=".zip,.lake,.json,application/zip,application/json" required>
+      <button>Continue in The Lake</button>
+    </form>
   </section>
   <section id="whatsapp-import" aria-labelledby="import-title">
     <h2 id="import-title">Import a WhatsApp conversation</h2>
@@ -164,7 +173,7 @@
     </form>
     <div id="import-results"></div>
   </section>
-  <section id="restricted" aria-labelledby="restricted-title">
+  <section id="restricted" aria-labelledby="restricted-title" tabindex="-1">
     <h2 id="restricted-title">Other applications</h2>
     <ul id="restricted-list"></ul>
     <p>Already have a conversation export as a text file? <a href="/">Open The Lake</a> and attach it to a Tide with <strong>Drop a Chat-Log</strong>.</p>

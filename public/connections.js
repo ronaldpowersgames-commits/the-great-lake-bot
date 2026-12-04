@@ -27,10 +27,23 @@ const messages = {
 };
 const launchTargets = {
   slack: 'provider-slack', gmail: 'provider-gmail', instagram: 'provider-instagram', facebook: 'provider-facebook',
-  whatsapp: 'whatsapp-import', microsoft: 'restricted-microsoft', teams: 'restricted-microsoft',
-  outlook: 'restricted-microsoft', imessage: 'restricted-imessage', sms: 'restricted-sms'
+  teams: 'provider-teams', whatsapp: 'whatsapp-import', microsoft: 'restricted-outlook',
+  outlook: 'restricted-outlook', imessage: 'restricted-imessage', sms: 'restricted-sms'
 };
+const providerReadAccess = {
+  gmail: 'Search email and open threads, labels, and supported attachments.',
+  slack: 'Search messages and open threads allowed by your Slack workspace.',
+  teams: 'Search messages and open chats available to your Microsoft work or school account.',
+  instagram: 'Read posts from a professional account. Inbox access requires permission from Meta.',
+  facebook: 'Read posts from a managed Facebook Page. Inbox access requires permission from Meta.'
+};
+const providerStatusNames = {
+  authorization_required: 'Ready to connect', setup_required: 'Setup needed',
+  connected: 'Connected', paused: 'Paused', reauthorization_required: 'Reconnect needed'
+};
+const readableAccess = status => ['authenticated', 'supported_with_limitations'].includes(status);
 const crewReturnKey = 'lake-crew-connection-return';
+const providerReturnKey = 'lake-source-provider-return';
 let crewEntry;
 let lakeOwner;
 let hub;
@@ -80,7 +93,7 @@ function restoreCrewEntry(query) {
     if (crewEntry) clean.set('from', 'crew');
     if (crewEntry?.provider) clean.set('provider', crewEntry.provider);
     const search = clean.toString();
-    history.replaceState(null, '', '/connections.html' + (search ? '?' + search : ''));
+    history.replaceState(null, '', '/connections.html' + (search ? '?' + search : '') + location.hash);
   }
   $('crew-entry').hidden = !crewEntry;
 }
@@ -89,7 +102,11 @@ function focusCrewEntry(signedIn) {
   if (!crewEntry?.provider) return;
   const destination = launchTargets[crewEntry.provider];
   const id = signedIn || !destination.startsWith('provider-') ? destination : 'account';
-  const target = $(id) || $('restricted');
+  focusConnection(id, 'restricted');
+}
+
+function focusConnection(id, fallback) {
+  const target = $(id) || $(fallback);
   target.tabIndex = -1;
   target.classList.add('connection-focus');
   target.focus();
@@ -153,37 +170,67 @@ function link(url, label) {
   return element;
 }
 
-function renderProviders(list, signedIn) {
-  $('provider-setup-note').hidden = !list.length || list.some(provider => provider.status !== 'setup_required');
-  const cards = list.map(provider => {
+function renderProviders(list, { signedIn = false, accountEnabled = false, storageReady = true } = {}) {
+  const linked = list.filter(provider => provider.account);
+  const available = list.some(provider => provider.status === 'authorization_required');
+  const needsSetup = list.length > 0 && list.every(provider => provider.status === 'setup_required');
+  let availability = '';
+  if (!storageReady) availability = 'Account connection storage needs setup on this Lake.';
+  else if (needsSetup) availability = 'Set up an app connection for this Lake to enable its Connect button.';
+  else if (!list.length) availability = 'No app connections are available.';
+  else if (!accountEnabled) availability = 'Lake account sign-in needs setup before you can link apps.';
+  else if (!signedIn) availability = 'Sign in to your Lake account, then choose an app to authorize.';
+  else if (!linked.length) availability = 'Choose an app to link it to your Lake account.';
+  $('provider-availability').textContent = availability;
+  $('provider-sign-in').hidden = signedIn || !accountEnabled || !available;
+  $('linked-accounts').hidden = !linked.length;
+
+  const renderCard = provider => {
     const { id, status, account, capabilities, workspace } = provider;
-    const card = node('article');
+    const card = node('article', null, 'provider-card');
     card.id = 'provider-' + id;
-    card.append(node('h3', provider.label), node('p', describe(status), 'muted'));
-    if (provider.detail) card.append(node('p', provider.detail));
-    if (account) card.append(node('p', [account, workspace].filter(Boolean).join(' · ')));
+    const identity = node('div', null, 'provider-identity');
+    const name = node(account ? 'h4' : 'h3', provider.label);
+    const state = node('span', providerStatusNames[status] || describe(status), 'provider-state');
+    state.dataset.state = status;
+    identity.append(name, state);
+    card.append(identity);
+    if (account) card.append(node('p', [account, workspace].filter(Boolean).join(' · '), 'provider-account'));
+    const summary = providerReadAccess[id] || provider.detail;
+    if (summary) card.append(node('p', summary, 'muted'));
+    if (status === 'setup_required' && storageReady) {
+      card.append(node('p', 'This Lake needs an OAuth app for ' + provider.label + '.', 'provider-note muted'));
+    }
     const labels = { search: capabilities.posts ? 'Post search' : 'Message search', threads: 'Thread retrieval',
       labels: 'Labels', attachment_references: 'Attachment details', attachment_download: 'Attachment downloads up to 5 MB',
       posts: 'Recent posts', inbox: 'Authorized inbox' };
-    const permissions = node('ul');
-    for (const [name, capabilityStatus] of Object.entries(capabilities)) {
-      permissions.append(node('li', (labels[name] || name) + ' · ' + describe(capabilityStatus)));
+    if (status !== 'setup_required') {
+      const permissions = node('details', null, 'provider-permissions');
+      permissions.append(node('summary', 'Read permissions'));
+      if (provider.detail && provider.detail !== summary) permissions.append(node('p', provider.detail, 'muted'));
+      const values = node('ul');
+      for (const [name, capabilityStatus] of Object.entries(capabilities)) {
+        const label = labels[name] || name;
+        values.append(node('li', account ? label + ' · ' + describe(capabilityStatus) : label));
+      }
+      permissions.append(values);
+      card.append(permissions);
     }
-    card.append(permissions);
     if (!signedIn || status === 'setup_required') return card;
     const url = '/connections/provider/' + id;
     const controls = [];
     const results = node('div');
     const needsInbox = status === 'connected' && capabilities.inbox === 'authorization_required';
     if (['authorization_required', 'reauthorization_required'].includes(status) || needsInbox) {
-      controls.push(button(needsInbox ? 'Authorize inbox' : account ? 'Reconnect' : 'Authorize read-only access', async () => {
+      controls.push(button(needsInbox ? 'Authorize inbox' : (account ? 'Reconnect ' : 'Connect ') + provider.label, async () => {
         const result = await api('/connections/oauth/' + id, {});
         rememberCrewEntry();
+        try { sessionStorage.setItem(providerReturnKey, id); } catch {}
         location.assign(result.url);
       }));
     }
     if (status === 'connected') {
-      if (capabilities.search) controls.push(button(capabilities.posts ? 'Find posts' : 'Find messages', () => {
+      if (readableAccess(capabilities.search)) controls.push(button(capabilities.posts ? 'Find posts' : 'Find messages', () => {
         $('query-' + id)?.focus();
       }));
       controls.push(button('Test connection', async () => {
@@ -195,7 +242,7 @@ function renderProviders(list, signedIn) {
         notify(labels.length ? labels.map(item => item.name).join(' · ') : 'No labels returned.');
       }));
       for (const collection of ['posts', 'inbox']) {
-        if (!['authenticated', 'supported_with_limitations'].includes(capabilities[collection])) continue;
+        if (!readableAccess(capabilities[collection])) continue;
         const load = async (cursor, trigger) => {
           const page = await api(url + '/' + collection, { cursor });
           if (trigger) trigger.remove();
@@ -227,19 +274,27 @@ function renderProviders(list, signedIn) {
     }));
     card.append(actions(...controls), results);
     return card;
-  });
-  $('providers').replaceChildren(...cards);
+  };
+  $('linked-providers').replaceChildren(...linked.map(renderCard));
+  $('providers').replaceChildren(...list.filter(provider => !provider.account).map(renderCard));
 }
 
 function renderRestrictions(items) {
   const details = {
-    whatsapp: 'Use the text export workflow in this Hub.',
-    microsoft: 'Direct reading of Outlook and Teams requires a Microsoft connection.',
+    contacts: 'Save phone numbers and email addresses on Crew profiles.',
+    linkedin: 'Bring a conversation export to a Tide.',
+    microsoft: 'Bring an Outlook conversation export to a Tide.',
+    outlook: 'Bring an Outlook conversation export to a Tide.',
     sms: 'Bring a text export to a Tide.',
     imessage: 'Bring a text export to a Tide.'
   };
   $('restricted-list').replaceChildren(...items.map(item => {
-    const row = node('li', item.label + ' · ' + (details[item.id] || describe(item.status)));
+    const row = node('li', item.label + ' · ');
+    if (item.id === 'whatsapp') {
+      const importLink = node('a', 'Import a chat export');
+      importLink.href = '#whatsapp-import';
+      row.append(importLink);
+    } else row.append(details[item.id] || describe(item.status));
     row.id = 'restricted-' + item.id;
     return row;
   }));
@@ -388,9 +443,8 @@ function renderInvestigation(result, queries) {
 }
 
 function renderSource(info) {
-  $('source').hidden = false;
   $('source-status').textContent = info.status === 'setup_required'
-    ? 'Ask your Lake administrator to configure the SOURCE pairing.' : describe(info.status);
+    ? 'Workspace pairing needs setup. You can manage your app connections above.' : describe(info.status);
   $('source-controls').hidden = info.status === 'setup_required';
   if (info.status === 'setup_required') return;
   const enabled = info.status === 'authorized';
@@ -471,12 +525,13 @@ async function loadSource() {
 
 async function loadHub() {
   hub = await api('/connections');
-  renderProviders(hub.provider, true);
+  renderProviders(hub.provider, { signedIn: true, accountEnabled: true });
   renderRestrictions(hub.restricted);
-  const connected = hub.provider.filter(provider => provider.status === 'connected');
-  $('investigations').hidden = !connected.length;
-  $('tide-evidence-hint').hidden = !connected.some(provider => hub.synthesisProviders?.includes(provider.id));
-  $('query-inputs').replaceChildren(...connected.map(provider => {
+  const searchable = hub.provider.filter(provider => provider.status === 'connected' && readableAccess(provider.capabilities.search));
+  $('investigations').hidden = !searchable.length;
+  $('source-search-link').hidden = !searchable.length;
+  $('tide-evidence-hint').hidden = !searchable.some(provider => hub.synthesisProviders?.includes(provider.id));
+  $('query-inputs').replaceChildren(...searchable.map(provider => {
     const wrapper = node('div');
     const label = node('label', provider.label + (provider.capabilities.posts ? ' post search' : ' search'));
     const input = node('input');
@@ -491,7 +546,6 @@ async function loadHub() {
   $('activity').hidden = false;
   renderSource(hub.source);
   $('source-jobs').hidden = !hub.scheduledSearches;
-  const searchable = connected.filter(provider => ['authenticated', 'supported_with_limitations'].includes(provider.capabilities.search));
   $('source-job-form').hidden = !searchable.length;
   $('source-jobs-availability').textContent = searchable.length
     ? 'Choose an hour for one daily read-only search. Lake SOURCE runs it during that hour and keeps its latest result.'
@@ -766,17 +820,28 @@ $('export-file').addEventListener('change', () => $('import-results').replaceChi
 async function start() {
   const query = new URLSearchParams(location.search);
   const status = query.get('status');
+  let restoredProvider;
+  if (['connected', 'connection-failed', 'disconnect-first'].includes(status)) {
+    try {
+      const pending = sessionStorage.getItem(providerReturnKey);
+      sessionStorage.removeItem(providerReturnKey);
+      if (/^[a-z0-9-]{1,30}$/.test(pending || '')) restoredProvider = 'provider-' + pending;
+    } catch {}
+  }
   restoreCrewEntry(query);
   if (status && Object.hasOwn(messages, status)) notify(messages[status]);
   const results = await Promise.allSettled([api('/connections/catalog'), api('/account/config')]);
   const [catalog, config] = results.map(result => result.status === 'fulfilled' ? result.value : null);
   const session = config?.enabled ? await api('/account/session').catch(error => { notify(error.message); return null; }) : null;
   if (catalog) {
-    renderProviders(catalog.provider, false);
+    renderProviders(catalog.provider, { accountEnabled: config?.enabled, storageReady: catalog.ready });
     renderRestrictions(catalog.restricted);
-    $('source').hidden = false;
     $('source-status').textContent = catalog.source === 'setup_required'
-      ? 'Ask your Lake administrator to configure the SOURCE pairing.' : describe(catalog.source || 'setup_required');
+      ? 'Workspace pairing needs setup. You can manage your app connections above.'
+      : session?.user ? describe(catalog.source || 'setup_required') : 'Sign in to manage workspace pairing.';
+  } else {
+    $('provider-availability').textContent = 'Could not load app connections. Reload the page to try again.';
+    $('source-status').textContent = 'Could not load workspace pairing.';
   }
   if (session?.user) {
     lakeOwner = session.user.id;
@@ -801,6 +866,7 @@ async function start() {
       : 'We’ll email you a one-time sign-in link. Open it on this device in the same browser profile.';
     $('sign-in').hidden = !config?.enabled;
   }
-  focusCrewEntry(Boolean(session?.user));
+  if (restoredProvider) focusConnection(restoredProvider, 'direct-connections');
+  else focusCrewEntry(Boolean(session?.user));
 }
 start().catch(error => notify(error.message));
