@@ -273,7 +273,7 @@ const JSZip = require('jszip');
     await first.tab.evaluate(async () => {
       const crew = crewMembers.find(member => member.isSelf);
       crew.role = 'Captain';
-      saveCrew();
+      if (!await saveCrew()) throw new Error('Crew fixture could not be saved');
       localStorage.setItem(storageKey('personalNotes'), 'Account notes');
       localStorage.setItem(storageKey('customPrompts'), '');
       await LakeSessionStore.upsert(storageKey('sessions'), { id: 'shared_tide', name: 'Shared Tide', nameSource: 'manual',
@@ -297,6 +297,8 @@ const JSZip = require('jszip');
       const [tide] = await LakeSessionStore.read(storageKey('sessions'));
       tide.history.push({ role: 'assistant', content: 'Edited on the second device' });
       await LakeSessionStore.upsert(storageKey('sessions'), tide);
+      crewMembers.find(member => member.isSelf).role = 'Captain across devices';
+      if (!await saveCrew()) throw new Error('Crew edit could not be saved');
     });
     await autoUpload;
     await second.tab.getByText('Last synced', { exact: false }).waitFor();
@@ -304,6 +306,7 @@ const JSZip = require('jszip');
     await first.tab.locator('#loginScreen').waitFor({ state: 'hidden' });
     await first.tab.waitForFunction(async () => (await LakeSessionStore.read(storageKey('sessions')))
       .find(tide => tide.id === 'shared_tide')?.history.length === 2);
+    await first.tab.waitForFunction(() => crewMembers.find(member => member.isSelf)?.role === 'Captain across devices');
     assert.deepEqual(errors, []);
     await first.device.close();
     await second.device.close();

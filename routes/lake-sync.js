@@ -9,6 +9,7 @@ const maxEntries = 10000;
 const batchSize = 8;
 // 256 KiB of binary data per part, encoded as base64 for the JSON transport.
 const maxPartLength = 349528;
+const crewMemoryEntry = 'value:crewMemoryV1';
 
 function validEntries(entries) {
   if (!entries || typeof entries !== 'object' || Array.isArray(entries)) return false;
@@ -75,6 +76,12 @@ function createLakeSyncRouter(vault = createVault()) {
     }
     const previous = await vault.get(owner, bucket, 'head');
     if ((previous?.version || null) !== version) return res.status(409).json({ error: 'The account Lake changed. Sync will retry.' });
+    // An old tab can mistake the migrated browser key for a deletion or write a stale copy.
+    const currentCrew = previous?.value.entries[crewMemoryEntry];
+    if (req.get('X-Lake-Crew-Storage') !== 'indexeddb' &&
+        (currentCrew?.hash ?? null) !== (entries[crewMemoryEntry]?.hash ?? null)) {
+      return res.status(426).json({ error: 'Reload The Lake to sync Crew changes from this tab.' });
+    }
     const saved = await vault.save(owner, bucket, 'head', { entries }, previous?.version);
     res.json({ version: saved.version });
     const active = partIds(entries);

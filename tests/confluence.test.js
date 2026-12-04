@@ -535,6 +535,24 @@ test('account sync encrypts stored data, isolates accounts and rejects stale com
   assert.deepEqual((await api('/account/sync', { headers })).data.entries, { 'tide:saved': null });
 });
 
+test('only an up-to-date client can change the account Crew Memory reference', async t => {
+  const { api } = await fixture(t);
+  const headers = { 'X-Lake-Account': owner };
+  const upgraded = { ...headers, 'X-Lake-Crew-Storage': 'indexeddb' };
+  const crew = 'value:crewMemoryV1';
+  const ref = { hash: 'a'.repeat(64), parts: ['98fef087-ff54-42cf-9eb4-a1c14153452b'] };
+  const saved = await api('/account/sync', { headers: upgraded, body: {version:null, entries:{[crew]:ref}} });
+  assert.equal(saved.status, 200);
+  const attempt = await api('/account/sync', { headers, body: {version:saved.data.version, entries:{[crew]:null}} });
+  assert.equal(attempt.status, 426);
+  assert.match(attempt.data.error, /reload/i);
+  assert.deepEqual((await api('/account/sync', { headers })).data.entries, {[crew]:ref});
+  const tideOnly = await api('/account/sync', { headers, body:{
+    version:saved.data.version, entries:{[crew]:ref, 'tide:sample':null}
+  } });
+  assert.equal(tideOnly.status, 200);
+});
+
 test('sync plans first-time merges, edits, deletions and simultaneous changes without replacing unrelated records', () => {
   const local = new Map([['local', { hash: 'one' }], ['edited', { hash: 'new' }], ['collision', { hash: 'mine' }],
     ['priorDeletion', { hash: 'old' }]]);

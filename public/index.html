@@ -2626,8 +2626,8 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
 
 <script src="/guided-modes.js"></script>
 <script src="/mirror-mode.js"></script>
-<script src="/session-store.js"></script>
-<script src="/lake-sync.js"></script>
+<script src="/session-store.js?crew-storage=1"></script>
+<script src="/lake-sync.js?crew-storage=1"></script>
 <script src="/lake-passkeys.js"></script>
 <script src="/snapshot-context.js"></script>
 <script src="/full-backup.js"></script>
@@ -2668,6 +2668,8 @@ let sessionLoadPromise = Promise.resolve();
 let lastResponseModel = null;
 let crewMembers       = [];
 let crewMemoryBaseline;
+let crewMemoryState;
+let crewWrites = 0;
 let suggestedCrew     = [];
 
 // ============================================
@@ -3053,7 +3055,7 @@ function confidentCrewMatches(name) {
 function addSuggestedCrewMember(suggestion, existingNames) {
   const key = normalizePersonKey(suggestion.name);
   if (['the lake', 'lake', 'the great lake'].includes(key)) return false;
-  if(globalThis.localStorage && lakeMemory().read('crew').deleted.includes(LakeMemoryAnchors.crewNameKey(suggestion.name)))return false;
+  if(globalThis.localStorage && crewMemoryState?.deleted.includes(LakeMemoryAnchors.crewNameKey(suggestion.name)))return false;
   if (existingNames.has(key)) {
     const pending = suggestedCrew.find(member => normalizePersonKey(member.name) === key);
     if (pending && suggestion.observation) {
@@ -3093,6 +3095,7 @@ function processNamesFromResponse(responseText, source = { id: currentSessionId,
     ])
   ]);
   let changed = false;
+  let crewChanged = false;
   const fromUser = quote => typeof quote==='string' && quote.length<=500 &&
     (source.tagContext?.includes(quote) || source.history.some(message=>message.role==='user' && !message.mirror &&
       !message.removedSourceRecord && (!message.action || message.action==='tag-players') && message.content?.includes(quote)));
@@ -3150,7 +3153,7 @@ function processNamesFromResponse(responseText, source = { id: currentSessionId,
           fieldEvidence:fieldQuotes,reviewed:false,classification:'user reported'});
         memberChanged=true;
       }
-      if(memberChanged)changed=saveCrew()!==false || changed;
+      crewChanged ||= memberChanged;
       if(!['organization','role','relationship','communicationStyle'].some(field=>player[field] && !member[field]))return;
     }
     changed = addSuggestedCrewMember({
@@ -3175,7 +3178,9 @@ function processNamesFromResponse(responseText, source = { id: currentSessionId,
     }, existingNames) || changed;
   });
 
+  const pending = crewChanged ? saveCrew() : undefined;
   if (changed) { saveSuggestedCrew(); renderCrew(); }
+  return pending;
 }
 
 // ============================================
@@ -3884,15 +3889,15 @@ async function enterLake() {
   document.getElementById('depthsProfileName').textContent = currentUser.name;
   document.getElementById('myChatAliases').value = currentUser.aliases || '';
   document.getElementById('responseLanguage').value = currentUser.responseLanguage || 'en-US';
+  await loadCrew();
   loadRailSwipeMode();
   restoreSpeechRate();
   const savedPic = localStorage.getItem(storageKey('profilePic'));
   currentProfilePic=savedPic;
   updateAllProfilePics(savedPic);
   await loadSessionHistory();
-  loadCrew();
   if (verifiedLakeAccount) startAccountSync();
-  else ensureLakeSelf();
+  else await ensureLakeSelf();
   loadSuggestedCrew();
   if (stagedLakePackageId) await reviewStagedLakePackage();
   if (deferredInstallPrompt) showInstallBanner();
@@ -3901,18 +3906,18 @@ async function enterLake() {
   },300);
 }
 
-function ensureLakeSelf() {
+async function ensureLakeSelf() {
+  if (crewWrites || crewEditor.classList.contains('show')) return;
   if(!crewMembers.some(member=>member.isSelf) && currentUser.name){
     const self=crewMembers.find(member=>normalizePersonKey(member.name)===normalizePersonKey(currentUser.name));
     if(self)self.isSelf=true;
     else crewMembers.unshift({name:currentUser.name,isSelf:true});
-    saveCrew();
-    renderCrew();
+    await saveCrew();
   }
 }
 
 const LAKE_SYNC_VALUES = [
-  'accountProfile', 'profilePic', 'avatarChoice', 'crew', 'suggestedCrew', 'crewMemoryV1', 'captainMemoryV1',
+  'accountProfile', 'profilePic', 'avatarChoice', 'crew', 'suggestedCrew', 'captainMemoryV1',
   'learnedProfile', 'learnProfile', 'personalNotes', 'profileReset', 'clearedProfile', 'crewSort', 'suggestionProfile',
   'speechRate', 'moodTriggers', 'customPrompts', 'emojiCommands', 'exportAudioVoice', 'exportAudioLocale',
   'exportAudioDelivery', 'exportAudioCharacter', 'postCards', 'deletedTides', 'deletedPostCards'
@@ -3922,6 +3927,7 @@ function startAccountSync() {
   const owner = verifiedLakeAccount;
   const tideKey = storageKey('sessions');
   const foldersKey = storageKey('folders');
+  const crewKey = storageKey('crewMemoryV1');
   const pauseKey = storageKey('syncPaused');
   const values = new Map(LAKE_SYNC_VALUES.map(name => ['value:' + name, storageKey(name)]));
   const status = document.getElementById('accountSyncStatus');
@@ -3930,25 +3936,27 @@ function startAccountSync() {
   const conflicts = document.getElementById('accountSyncConflicts');
   let prepared = false;
   let timer;
-  const canSync = () => verifiedLakeAccount === owner && navigator.onLine && !waveInFlight &&
+  const canSync = () => verifiedLakeAccount === owner && navigator.onLine && !waveInFlight && !crewWrites &&
     !crewEditor.classList.contains('show') && !document.getElementById('memoryCabin').open;
 
   document.getElementById('accountSync').hidden = false;
   const controller = LakeAccountSync.create({
-    owner, canSync,
+    owner, canSync, crewMemoryInIndexedDB: true,
     getBase: () => LakeSessionStore.getSyncBase(tideKey + ':' + owner),
     saveBase: base => LakeSessionStore.saveSyncBase(tideKey + ':' + owner, base),
-    prepare() {
-      if (!prepared) { prepared = true; ensureLakeSelf(); }
+    async prepare() {
+      if (!prepared && canSync()) { prepared = true; await ensureLakeSelf(); }
     },
     async capture() {
       await sessionLoadPromise;
-      const [tides, folders, portable] = await Promise.all([
-        LakeSessionStore.read(tideKey), LakeSessionStore.read(foldersKey), LakeSessionStore.read(tideKey + ':portable')
+      const [tides, folders, portable, crewMemory] = await Promise.all([
+        LakeSessionStore.read(tideKey), LakeSessionStore.read(foldersKey), LakeSessionStore.read(tideKey + ':portable'),
+        LakeSessionStore.readCrewMemory(crewKey)
       ]);
       const result = new Map(tides.map(tide => ['tide:' + tide.id, JSON.stringify(tide)]));
       if (folders.length) result.set('folders', JSON.stringify(folders));
       if (portable.length) result.set('portable', JSON.stringify(portable));
+      if (crewMemory !== null) result.set('value:crewMemoryV1', crewMemory);
       for (const [id, storage] of values) {
         const value = localStorage.getItem(storage);
         if (value !== null) result.set(id, value);
@@ -3965,13 +3973,18 @@ function startAccountSync() {
         if (id === 'value:profilePic' && !LakeFullBackup.isProfileImageDataURL(edit.next)) {
           throw new Error('A synced profile picture was invalid. Your local data was kept.');
         }
+        if (id === 'value:crewMemoryV1') {
+          try { LakeMemoryAnchors.validate('crew', JSON.parse(edit.next)); }
+          catch { throw new Error('Synced Crew Memory was invalid. Your local data was kept.'); }
+          continue;
+        }
         if (values.has(id)) continue;
         const value = JSON.parse(edit.next);
         if (id.startsWith('tide:') ? value?.id !== id.slice(5) || !Array.isArray(value.history) : !Array.isArray(value)) {
           throw new Error('A synced item was invalid. Your local data was kept.');
         }
       }
-      await LakeSessionStore.applySync(tideKey, foldersKey, edits);
+      await LakeSessionStore.applySync(tideKey, foldersKey, edits, crewKey);
       for (const [id, edit] of stored) {
         const key = values.get(id);
         if (localStorage.getItem(key) !== edit.previous) throw new Error('A preference changed during sync. Changes will retry automatically.');
@@ -3991,7 +4004,7 @@ function startAccountSync() {
       currentProfilePic = localStorage.getItem(storageKey('profilePic'));
       updateAllProfilePics(currentProfilePic);
       restoreSpeechRate();
-      loadCrew();
+      await loadCrew();
       loadSuggestedCrew();
       const active = currentSessionId;
       sessionHistoryKey = null;
@@ -4057,7 +4070,7 @@ function startAccountSync() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void controller.sync(); });
   window.addEventListener('online', () => void controller.sync());
   setInterval(() => { if (!document.hidden) void controller.sync(); }, 45000);
-  if (localStorage.getItem(pauseKey) === '1') { ensureLakeSelf(); controller.pause(true); }
+  if (localStorage.getItem(pauseKey) === '1') { void ensureLakeSelf(); controller.pause(true); }
   else void controller.sync();
 }
 
@@ -4142,7 +4155,7 @@ window.addEventListener('load', async () => {
   await restoreLakeAccount();
   if (!currentUser && stagedLakePackageId) showToast('Open your Lake profile to review the selected package.');
   await loadSessionHistory();
-  loadCrew();
+  if (!currentUser) await loadCrew();
   loadSuggestedCrew();
   loadEmailSessions();
   setInterval(loadEmailSessions, 30000);
@@ -4556,6 +4569,7 @@ function collapseComposerFolders(){
 let crewModalMode  = null;
 let crewModalIndex = -1;
 let crewEditorDirty = false;
+let crewEditorSaving = false;
 let crewEditorSource;
 let crewEditorBaseline;
 let crewEditorReturnFocus;
@@ -4653,27 +4667,58 @@ function renderCrewEditorNotes(source){
   details.querySelector('summary').textContent='Lake observations · '+list.childElementCount;
 }
 
-function loadCrew() {
-  const memory = lakeMemory().read('crew');
+function setCrewMemory(memory) {
+  crewMemoryState = memory;
   crewMembers = memory.records;
   crewMemoryBaseline = JSON.stringify(memory.records);
-  if(memory.status==='unavailable')showToast('Crew Memory is unavailable on this device.');
   renderCrew();
 }
-function saveCrew() {
+
+async function readCrewMemory() {
+  const key = storageKey('crewMemoryV1');
   try {
-    crewMembers=lakeMemory().update('crew', current=>{
-      if(crewMemoryBaseline!==undefined && crewMemoryBaseline!==JSON.stringify(current.records))
-        throw new Error('Crew Memory changed in another tab. Review the latest version and try again.');
-      return LakeMemoryAnchors.crewUpdate(current,crewMembers);
-    }).records;
-    crewMemoryBaseline=JSON.stringify(crewMembers);
-    document.dispatchEvent(new Event('lake-data-saved'));
+    const raw = await LakeSessionStore.readCrewMemory(key);
+    return lakeMemory({ getItem: name => name === key ? raw : localStorage.getItem(name) },
+      name => key.replace(/crewMemoryV1$/, name)).read('crew');
+  } catch {
+    return { status: 'unavailable', records: [], deleted: [], savedAt: '' };
+  }
+}
+
+async function loadCrew() {
+  const key = storageKey('crewMemoryV1');
+  const memory = await readCrewMemory();
+  if (key !== storageKey('crewMemoryV1')) return;
+  setCrewMemory(memory);
+  if (memory.status === 'unavailable') showToast('Crew Memory is unavailable on this device.');
+}
+
+async function saveCrew() {
+  const key = storageKey('crewMemoryV1');
+  const baseline = crewMemoryBaseline;
+  const members = structuredClone(crewMembers);
+  crewWrites++;
+  try {
+    const memory = await LakeSessionStore.updateCrewMemory(key, storage =>
+      lakeMemory(storage, name => key.replace(/crewMemoryV1$/, name)).update('crew', current => {
+        if (baseline !== JSON.stringify(current.records)) {
+          throw new Error('Crew Memory changed. Review the latest version before saving again.');
+        }
+        return LakeMemoryAnchors.crewUpdate(current, members);
+      }));
+    if (key !== storageKey('crewMemoryV1')) return false;
+    setCrewMemory({ ...memory, status: 'stored' });
     return true;
-  } catch(error) {
-    loadCrew();
-    showToast('Could not save Crew Memory. '+error.message);
+  } catch (error) {
+    if (key === storageKey('crewMemoryV1')) {
+      await loadCrew();
+      showToast(error.name === 'QuotaExceededError' ?
+        'Crew changes could not be saved because this device is out of storage.' :
+        'Could not save Crew Memory. ' + error.message);
+    }
     return false;
+  } finally {
+    crewWrites--;
   }
 }
 
@@ -4699,15 +4744,15 @@ function orderedCrewEntries(mode=crewSortMode()){
     (mode==='alphabetical'?name(a[1]).localeCompare(name(b[1]),undefined,{sensitivity:'base',numeric:true}):
       mode==='recency'?b[3]-a[3]:mode==='relevance'?b[2]-a[2] || b[3]-a[3]:0) || a[0]-b[0]);
 }
-function moveCrewMember(index,direction){
+async function moveCrewMember(index,direction){
+  if (crewWrites) return;
   const order=orderedCrewEntries('custom').filter(([,member])=>!member.isSelf);
   const position=order.findIndex(([original])=>original===index);
   const other=order[position+direction];
   if(position<0 || !other)return;
   const target=other[0];
   [crewMembers[index],crewMembers[target]]=[crewMembers[target],crewMembers[index]];
-  try{saveCrew();renderCrew();document.querySelector('[data-crew-move="'+target+':'+direction+'"]')?.focus();}
-  catch{[crewMembers[index],crewMembers[target]]=[crewMembers[target],crewMembers[index]];renderCrew();showToast('Crew order could not be saved.');}
+  if (await saveCrew()) document.querySelector('[data-crew-move="'+target+':'+direction+'"]')?.focus();
 }
 
 const crewAvatarColors = ['#4fc3f7,#0288d1','#ce93d8,#7b1fa2','#ffb74d,#f57c00','#81c784,#388e3c','#ff8a80,#d32f2f','#80cbc4,#00796b'];
@@ -4835,7 +4880,7 @@ function approveSuggested(idx) { openCrewModal('approve', idx, suggestedCrew[idx
 function dismissSuggested(idx) { suggestedCrew.splice(idx, 1); saveSuggestedCrew(); renderCrew(); }
 
 function openCrewModal(mode, idx = -1, prefill = '') {
-  if(crewEditor.classList.contains('show'))return;
+  if(crewWrites || crewEditor.classList.contains('show'))return;
   crewModalMode = mode; crewModalIndex = idx;
   const matchField = document.getElementById('crewMatchField');
   const matchSelect = document.getElementById('crewMatchSelect');
@@ -4905,6 +4950,7 @@ function openCrewModal(mode, idx = -1, prefill = '') {
 }
 
 function closeCrewModal(){
+  if (crewEditorSaving) return false;
   if(crewEditorDirty && !confirm('Discard unsaved changes to this Crew member?'))return false;
   crewEditorDirty=false;
   crewPhotoRequest=null;
@@ -4934,7 +4980,24 @@ function selectedCrewLink(){
   return id?crewMembers.find(person=>person.id===id):null;
 }
 
-function saveCrewFromModal() {
+async function saveCrewFromEditor() {
+  const panel = crewEditor.querySelector('.crew-modal');
+  const focus = document.activeElement;
+  crewEditorSaving = true;
+  panel.inert = true;
+  panel.setAttribute('aria-busy', 'true');
+  try {
+    return await saveCrew();
+  } finally {
+    crewEditorSaving = false;
+    panel.inert = false;
+    panel.removeAttribute('aria-busy');
+    if (focus?.isConnected) focus.focus({ preventScroll: true });
+  }
+}
+
+async function saveCrewFromModal() {
+  if (crewWrites || crewEditorSaving) return;
   if(crewPhotoRequest){showToast('Wait for the Crew photo to finish preparing.');return;}
   if(crewModalMode==='edit')crewModalIndex=crewMembers.findIndex(person=>person.id===crewEditorSource.id);
   if(crewModalMode==='approve')crewModalIndex=suggestedCrew.indexOf(crewEditorSource);
@@ -4998,18 +5061,27 @@ function saveCrewFromModal() {
     savedMember=member;
   }
   if(savedMember.isSelf)crewMembers.forEach(person=>{person.isSelf=person===savedMember;});
-  if(!saveCrew())return;
-  if(crewModalMode==='approve'){suggestedCrew.splice(crewModalIndex,1);saveSuggestedCrew();}
+  if(!await saveCrewFromEditor())return;
+  if(crewModalMode==='approve'){
+    const approved = suggestedCrew.indexOf(crewEditorSource);
+    if (approved >= 0) suggestedCrew.splice(approved, 1);
+    try { saveSuggestedCrew(); }
+    catch {
+      loadSuggestedCrew();
+      showToast('Crew saved. The original Spotted suggestion could not be removed on this device.');
+    }
+  }
   renderCrew();
   crewEditorDirty=false;
   closeCrewModal();
 }
 
-function deleteCrewFromModal() {
+async function deleteCrewFromModal() {
+  if (crewWrites || crewEditorSaving) return;
   const index=crewMembers.findIndex(person=>person.id===crewEditorSource?.id);
   if (crewModalMode==='edit' && index>=0 && confirm(`Remove ${crewMembers[index].name} from The Crew?`)) {
     crewMembers.splice(index,1);
-    if(!saveCrew())return;
+    if(!await saveCrewFromEditor())return;
     renderCrew();
     crewEditorDirty=false;
     closeCrewModal();
@@ -5018,8 +5090,9 @@ function deleteCrewFromModal() {
 
 function removeCrew(e, idx) {
   e.stopPropagation();
+  if (crewWrites) return;
   if (confirm(`Remove ${crewMembers[idx].name} from The Crew?`)) {
-    crewMembers.splice(idx, 1); saveCrew(); renderCrew();
+    crewMembers.splice(idx, 1); void saveCrew();
   }
 }
 
@@ -5101,7 +5174,8 @@ function memoryButton(label, action){
   return button;
 }
 function renderMemoryCabin(){
-  const store=lakeMemory(), captain=store.read('captain'), crew=store.read('crew');
+  const store=lakeMemory(), captain=store.read('captain');
+  const crew=crewMemoryState || {status:'unavailable',records:[]};
   const sourceExists=id=>id===currentSessionId || allSessions.some(session=>session.id===id);
   const sourceIds=new Set([...captain.records.flatMap(record=>[record.source?.sessionId,record.pending?.source?.sessionId]),
     ...crew.records.flatMap(member=>(member.observations||[]).map(observation=>observation.sessionId))].filter(Boolean));
@@ -5162,10 +5236,11 @@ function renderMemoryCabin(){
     for(const previous of member.revisions||[]){
       const history=document.createElement('p');
       history.textContent=['Earlier version',previous.updatedAt,previous.name,previous.role,previous.relationship,previous.context].filter(Boolean).join(' · ');
-      history.append(memoryButton('Restore Crew version',()=>{
+      history.append(memoryButton('Restore Crew version',async()=>{
+        if (crewWrites) return;
         if(!confirm('Restore this Crew profile version? The current version will remain in its history.'))return;
         crewMembers[index]={...previous,id:member.id,revisions:member.revisions};
-        if(saveCrew()){renderCrew();renderMemoryCabin();}
+        if(await saveCrew())renderMemoryCabin();
       }));
       details.append(history);
     }
@@ -5185,8 +5260,8 @@ function editCaptainMemory(record, version){
   }catch(error){showToast(error.message);}
 }
 function rememberCrewCandidates(updates,source){
-  const store=lakeMemory().read('crew');
-  if(store.status==='unavailable')return;
+  const store=crewMemoryState;
+  if(!store || store.status==='unavailable')return;
   const existing=new Set([...crewMembers,...suggestedCrew].map(member=>normalizePersonKey(member.name)));
   let changed=false;
   for(const {person,value,evidence} of updates){
@@ -5197,10 +5272,10 @@ function rememberCrewCandidates(updates,source){
   }
   if(changed){saveSuggestedCrew();renderCrew();}
 }
-function memoryBackupData(){
-  const store=lakeMemory(), anchors={};
-  for(const kind of ['captain','crew']){
-    const {status,...data}=store.read(kind);
+async function memoryBackupData(){
+  const anchors={};
+  const crew = await readCrewMemory();
+  for(const [kind,{status,...data}] of [['captain',lakeMemory().read('captain')],['crew',crew]]){
     if(status!=='unavailable')anchors[kind]=data;
   }
   const relationships=(anchors.crew?.records||[]).filter(member=>!member.isSelf && member.relationship)
@@ -5214,19 +5289,27 @@ function validateMemoryBackup(data){
     !['captain','crew'].some(kind=>data.anchors[kind]))throw new Error('Choose a Lake memory backup.');
   for(const kind of ['captain','crew'])if(data.anchors[kind])LakeMemoryAnchors.validate(kind,data.anchors[kind]);
 }
-function restoreMemoryBackup(data){
+async function restoreMemoryBackup(data){
   validateMemoryBackup(data);
+  const key = storageKey('crewMemoryV1');
   const failed=[];
-  for(const kind of ['captain','crew']){
-    if(!data.anchors[kind])continue;
-    try{lakeMemory().restore(kind,data.anchors[kind]);}
-    catch{failed.push(kind);}
+  if (data.anchors.captain) {
+    try { lakeMemory().restore('captain', data.anchors.captain); }
+    catch { failed.push('captain'); }
   }
-  loadCrew();
+  if (data.anchors.crew) {
+    crewWrites++;
+    try {
+      const memory = await LakeSessionStore.updateCrewMemory(key, storage =>
+        lakeMemory(storage, name => key.replace(/crewMemoryV1$/, name)).restore('crew', data.anchors.crew));
+      if (key === storageKey('crewMemoryV1')) setCrewMemory({ ...memory, status: 'stored' });
+    } catch { failed.push('crew'); }
+    finally { crewWrites--; }
+  }
   if(failed.length)throw new Error('Could not restore '+failed.join(' and ')+' memory. Other available records were kept.');
 }
 async function exportMemoryAnchors(){
-  const data=memoryBackupData();
+  const data=await memoryBackupData();
   if(!Object.keys(data.anchors).length){showToast('Neither memory store is available for export.');return;}
   const password=prompt('Choose a password of at least 12 characters for the memory backup.');
   if(password===null)return;
@@ -5252,7 +5335,7 @@ async function importMemoryAnchors(file){
       data=await LakeFullBackup.decrypt(data,password);
     }
     if(profile!==storageKey('sessions') || !confirm('Restore saved memory into this Lake profile? Current records will be kept.'))return;
-    restoreMemoryBackup(data);
+    await restoreMemoryBackup(data);
     renderMemoryCabin();
   }catch(error){showToast(error.message);}
 }
@@ -5662,7 +5745,7 @@ async function readMeetingCurrents(queryOverride) {
     archiveSources:evidence.passages.map(({filename,session_id,start,end,meeting_date})=>({filename,session_id,start,end,meeting_date}))});
 }
 
-function suggestTranscriptSpeakers(attachments,sessionId) {
+async function suggestTranscriptSpeakers(attachments,sessionId) {
   let changed = false;
   for(const file of attachments) {
     if(!/\.(txt|log)$/i.test(file.name)) continue;
@@ -5681,7 +5764,7 @@ function suggestTranscriptSpeakers(attachments,sessionId) {
       }
     } catch(error) {console.warn('Could not inspect speaker labels:',file.name,error);}
   }
-  if(changed) {saveCrew();renderCrew();}
+  if(changed) await saveCrew();
 }
 
 function closeSourceMenu() {
@@ -5929,7 +6012,7 @@ function renderSourceControls() {
       const date = LakeMeetingMemory.dateOf(file.name,file.meetingDate);
       const input = document.createElement('input');input.type='date';input.value=date.date || '';
       input.setAttribute('aria-label','Meeting date for ' + file.name);
-      input.onchange = () => {
+      input.onchange = async () => {
         if(input.value && !LakeMeetingMemory.validDate(input.value)) return;
         attachments.filter(item => keyOf(item)===key).forEach(item => {item.meetingDate=input.value;});
         for(const member of [...crewMembers,...suggestedCrew]) {
@@ -5939,7 +6022,8 @@ function renderSourceControls() {
             }
           }
         }
-        try {saveCrew();saveSuggestedCrew();} catch(error) {showToast('Crew date notes could not be saved on this device.');console.warn(error);}
+        try { await saveCrew(); saveSuggestedCrew(); }
+        catch(error) {showToast('Crew date notes could not be saved on this device.');console.warn(error);}
         saveSession().catch(error => showToast('Meeting date could not be saved: ' + error.message));
       };
       dateLabel.append(document.createTextNode(date.status==='user-reviewed'?'Reviewed date':date.status==='ambiguous'?'Date needs confirmation':date.status==='unknown'?'Meeting date':'Date from title'),input);
@@ -6170,15 +6254,14 @@ async function exportFullBackup(encrypted=false) {
     await sessionLoadPromise;
     await saveSession();
     const key=storageKey('sessions');
-    const [sessions,profile]=await Promise.all([LakeSessionStore.read(key),collectPortableLake(key)]);
+    const [sessions,profile,memory]=await Promise.all([LakeSessionStore.read(key),collectPortableLake(key),memoryBackupData()]);
     if(key!==storageKey('sessions'))throw new Error('The active profile changed. Try exporting again.');
     const current = { id: currentSessionId, name: allSessions.find(session => session.id === currentSessionId)?.name || getSessionName(), history: chatHistory, mood: currentMood };
     const backup = LakeFullBackup.build({
-      user: currentUser, sessions, current, crew: crewMembers, suggestedCrew,folders:tideFolders,
+      user: currentUser, sessions, current, crew: memory.anchors.crew?.records || crewMembers, suggestedCrew,folders:tideFolders,
       profilePic: currentProfilePic,
       settings: { mood: currentMood, responseLanguage: currentUser?.responseLanguage || 'en-US', defaultPromptBatch: localStorage.getItem('defaultBatch'), requestInProgress: waveInFlight,dockSplit }
     });
-    const memory=memoryBackupData();
     if(Object.keys(memory.anchors).length)backup.data.memory=memory;
     backup.data.portable_profile=profile;
     backup.data.preferences=Object.fromEntries(LAKE_BACKUP_PREFERENCES.map(name=>[name,localStorage.getItem(storageKey(name))]).filter(([,value])=>value!==null));
@@ -6323,10 +6406,15 @@ async function restoreLakeBackup(file,preparedBackup){
     if(key!==storageKey('sessions'))return;
     allSessions=result.sessions;
     tideFolders=result.folders;
-    if(data.memory)restoreMemoryBackup(data.memory);
+    if(data.memory)await restoreMemoryBackup(data.memory);
     const knownCrew=new Set(crewMembers.map(item=>String(item.name||'').toLowerCase()));
-    if(!data.memory?.anchors?.crew && Array.isArray(data.crew))crewMembers.push(...data.crew.filter(item=>typeof item?.name==='string' && !knownCrew.has(item.name.toLowerCase())));
-    if(!data.memory?.anchors?.crew)saveCrew();
+    if(!data.memory?.anchors?.crew && Array.isArray(data.crew)){
+      const addedCrew=data.crew.filter(item=>typeof item?.name==='string' && !knownCrew.has(item.name.toLowerCase()));
+      if(addedCrew.length){
+        crewMembers.push(...addedCrew);
+        if(!await saveCrew())throw new Error('Could not restore Crew Memory. Other available records were kept.');
+      }
+    }
     if(Array.isArray(data.suggested_crew)){
       const knownNames=new Set([...crewMembers.flatMap(getCrewAliases),...suggestedCrew.map(item=>normalizePersonKey(item.name))]);
       const added=data.suggested_crew.filter(item=>{
@@ -7026,7 +7114,7 @@ async function sendWave(options = {}) {
   closeSourceMenu();
   await saveSession(origin);
   if (origin.discarded) return;
-  try {if(origin.key===storageKey('sessions'))suggestTranscriptSpeakers(base64Attachments,origin.id);}
+  try {if(origin.key===storageKey('sessions'))await suggestTranscriptSpeakers(base64Attachments,origin.id);}
   catch(error) {showToast('Speaker suggestions could not be saved on this device. Your chat request will continue.');console.warn(error);}
 
   try {
@@ -7059,7 +7147,7 @@ async function sendWave(options = {}) {
       const active=(captain?.records||[]).filter(record=>!record.key.startsWith('person_')).slice(-24);
       formData.append('learnedProfile',JSON.stringify(active.map(({key,value,evidence,classification,source})=>({key,value,evidence,classification,source}))));
       formData.append('memoryCoverage',JSON.stringify({captain:captain?.status,captainStored:captain?.records.length,
-        captainIncluded:active.length,crew:anchorStore.read('crew').status,crewStored:crewMembers.length,crewIncluded:relevantCrew.length}));
+        captainIncluded:active.length,crew:crewMemoryState?.status||'unavailable',crewStored:crewMembers.length,crewIncluded:relevantCrew.length}));
       if(!options.action?.startsWith('debate-') && (options.requestText==null || options.action==='save-skill'))formData.append('learnFromMessage','true');
     }
     if(!options.snapshot && profileStorage?.getItem(learningKey)!=='false' && globalThis.LakeSessionStore){
@@ -7159,7 +7247,7 @@ async function sendWave(options = {}) {
         renderAdaptiveSuggestions();
         if (!options.snapshot) updateCurrents(text);
       } else showReplyNotice(origin, reply);
-      try { if (!options.disableLearning && !options.mirror && !options.snapshot && !origin.discarded && origin.key === storageKey('sessions')) processNamesFromResponse(data.reflection, origin); }
+      try { if (!options.disableLearning && !options.mirror && !options.snapshot && !origin.discarded && origin.key === storageKey('sessions')) await processNamesFromResponse(data.reflection, origin); }
       catch { showToast('Reply received. Crew suggestions could not be saved on this device.'); }
     } else {
       if (isRequestVisible(origin)) appendLakeWave('🌊 The Lake is still reading the water — sometimes deep currents take a moment.', timeStr, true);

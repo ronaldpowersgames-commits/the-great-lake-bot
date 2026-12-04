@@ -36,7 +36,7 @@
     return { conflicts, decisions };
   }
 
-  function create({ owner, capture, apply, getBase, saveBase, canSync, report, prepare }) {
+  function create({ owner, capture, apply, getBase, saveBase, canSync, report, prepare, crewMemoryInIndexedDB }) {
     let busy = false;
     let ready = false;
     let enabled = false;
@@ -49,6 +49,7 @@
 
     const request = async (path = '', body) => {
       const headers = { 'X-Lake-Account': owner };
+      if (crewMemoryInIndexedDB) headers['X-Lake-Crew-Storage'] = 'indexeddb';
       const response = await fetch('/account/sync' + path, {
         cache: 'no-store', headers: body === undefined ? headers : { ...headers, 'Content-Type': 'application/json' },
         ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
@@ -119,7 +120,7 @@
       enabled = remote.version !== null;
       if (enabled) activationFailure = undefined;
       if (paused) return;
-      if (!activate && !enabled) { prepare(); return; }
+      if (!activate && !enabled) { await prepare(); return; }
       const items = await capture();
       const local = new Map();
       for (const [id, value] of items) local.set(id, { value, hash: await hashValue(encoder.encode(value)) });
@@ -161,7 +162,7 @@
       transfers.clear();
       choices.clear();
       lastSync = new Date();
-      if (!conflicts.length) prepare();
+      if (!conflicts.length) await prepare();
     }
 
     async function sync(activate = false) {

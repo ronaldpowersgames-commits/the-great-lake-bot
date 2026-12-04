@@ -270,18 +270,106 @@
   function getSyncBase(key) { return transact([key, 'sync-base'], undefined, 'readonly'); }
   function saveSyncBase(key, base) { return transact([key, 'sync-base'], base, 'readwrite'); }
 
-  async function applySync(key, foldersKey, changes) {
+  const crewMemoryRecordKey = key => [key, 'crew-memory'];
+
+  function validCrewMemory(raw) {
+    if (raw === null) return false;
+    try { LakeMemoryAnchors.validate('crew', JSON.parse(raw)); return true; }
+    catch { return false; }
+  }
+
+  function removeMigratedCrewMemory(key, raw) {
+    if (typeof raw !== 'string') return;
+    try { if (localStorage.getItem(key) === raw) localStorage.removeItem(key); }
+    catch {}
+  }
+
+  async function readCrewMemory(key) {
+    const stored = await transact(crewMemoryRecordKey(key), undefined, 'readonly');
+    if (stored !== undefined) {
+      removeMigratedCrewMemory(key, stored);
+      return stored;
+    }
+    const legacy = localStorage.getItem(key);
+    if (!validCrewMemory(legacy)) return legacy;
+    return updateCrewMemory(key, storage => storage.getItem(key));
+  }
+
+  async function updateCrewMemory(key, change) {
+    const database = await openDatabase();
+    return new Promise((resolve, reject) => {
+      const tx = database.transaction('accounts', 'readwrite');
+      const store = tx.objectStore('accounts');
+      const recordKey = crewMemoryRecordKey(key);
+      const request = store.get(recordKey);
+      let result, failure, previousCopy, changed;
+      request.onsuccess = () => {
+        try {
+          const stored = request.result;
+          const original = stored === undefined ? localStorage.getItem(key) : stored;
+          let next = original;
+          const damaged = new Map();
+          const recoveryPrefix = key + ':damaged:';
+          result = change({
+            getItem(name) {
+              if (name === key) return next;
+              if (damaged.has(name)) return damaged.get(name);
+              return localStorage.getItem(name);
+            },
+            setItem(name, value) {
+              if (name === key) next = value;
+              else if (name.startsWith(recoveryPrefix)) damaged.set(name, value);
+              else throw new Error('Unexpected Crew Memory storage key.');
+            }
+          });
+          changed = next !== original || damaged.size > 0;
+          const migrating = stored === undefined && validCrewMemory(original);
+          if (changed || migrating) store.put(next, recordKey);
+          for (const [name, raw] of damaged) store.put(raw, [key, 'crew-memory-recovery', name]);
+          if (changed || migrating) previousCopy = original;
+        } catch (error) {
+          failure = error;
+          tx.abort();
+        }
+      };
+      tx.oncomplete = () => {
+        removeMigratedCrewMemory(key, previousCopy);
+        if (changed) document.dispatchEvent(new Event('lake-data-saved'));
+        resolve(result);
+      };
+      tx.onabort = () => reject(failure || tx.error || new Error('Crew Memory could not be saved on this device.'));
+    });
+  }
+
+  async function applySync(key, foldersKey, changes, crewMemoryKey) {
     const database = await openDatabase();
     return new Promise((resolve, reject) => {
       const tx = database.transaction('accounts', 'readwrite');
       const store = tx.objectStore('accounts');
       const mirrors = new Map();
-      let failure;
+      let failure, previousCrewCopy;
       const changed = () => {
         failure = new Error('This device changed during sync. Changes will retry automatically.');
         tx.abort();
       };
       for (const [id, edit] of changes) {
+        if (id === 'value:crewMemoryV1' && crewMemoryKey) {
+          const recordKey = crewMemoryRecordKey(crewMemoryKey);
+          const request = store.get(recordKey);
+          request.onsuccess = () => {
+            try {
+              const previous = request.result === undefined ? localStorage.getItem(crewMemoryKey) : request.result;
+              if (previous !== edit.previous) return changed();
+              // A stored null shadows an old localStorage copy after a synced deletion.
+              store.put(edit.next, recordKey);
+              if (validCrewMemory(previous)) previousCrewCopy = previous;
+            } catch (error) {
+              failure = error;
+              tx.abort();
+            }
+          };
+          continue;
+        }
         if (id !== 'folders' && id !== 'portable') continue;
         const name = id === 'folders' ? foldersKey : key + ':portable';
         const request = store.get(name);
@@ -308,11 +396,15 @@
         putTides(store, key, next, previousIds, new Set(tides.map(([id]) => id.slice(5))));
         mirrors.set(key, next);
       });
-      tx.oncomplete = () => { for (const [name, value] of mirrors) mirror(name, value); resolve(); };
+      tx.oncomplete = () => {
+        removeMigratedCrewMemory(crewMemoryKey, previousCrewCopy);
+        for (const [name, value] of mirrors) mirror(name, value);
+        resolve();
+      };
       tx.onabort = () => reject(failure || tx.error || new Error('Lake sync was interrupted.'));
     });
   }
 
   window.LakeSessionStore = { read, write, upsert, portableImport, mergeBackup, stagePackage, takePackage,
-    getSyncBase, saveSyncBase, applySync };
+    getSyncBase, saveSyncBase, readCrewMemory, updateCrewMemory, applySync };
 })();
