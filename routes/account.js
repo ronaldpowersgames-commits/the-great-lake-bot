@@ -1,11 +1,12 @@
-// Supabase email OTP accounts. Tokens stay in HttpOnly cookies, never browser storage.
+// Lake account tokens stay in HttpOnly cookies.
 const express = require('express');
 const rateLimit = require('express-rate-limit');
 const { randomBytes, createHash } = require('node:crypto');
 const { createLakeSyncRouter } = require('./lake-sync');
 
 function createAccountRouter({ url = process.env.SUPABASE_URL, key = process.env.SUPABASE_PUBLISHABLE_KEY,
-  appOrigin = process.env.APP_ORIGIN, secure = process.env.NODE_ENV === 'production', fetchImpl = fetch, syncVault } = {}) {
+  appOrigin = process.env.APP_ORIGIN, secure = process.env.NODE_ENV === 'production',
+  passkeysEnabled = process.env.LAKE_PASSKEYS_ENABLED === '1', fetchImpl = fetch, syncVault } = {}) {
   const router = express.Router();
   const enabled = Boolean(url && key);
   const prefix = secure ? '__Host-lake-' : 'lake-';
@@ -16,6 +17,17 @@ function createAccountRouter({ url = process.env.SUPABASE_URL, key = process.env
   const origin = appOrigin || (!secure ? 'http://localhost:3000' : null);
   const lifetime = 30 * 86400 * 1000;
   const cookieOptions = { httpOnly: true, secure, sameSite: 'strict', path: '/' };
+  const passkeyCookies = { registration:prefix + 'passkey-register', authentication:prefix + 'passkey-sign-in' };
+  const passkeyLifetime = 5 * 60 * 1000;
+  let passkeyHost;
+  if (enabled && passkeysEnabled && appOrigin) {
+    try {
+      const configured = new URL(appOrigin);
+      const loopback = ['localhost','127.0.0.1','[::1]'].includes(configured.hostname);
+      if (configured.origin === appOrigin && (configured.protocol === 'https:' ||
+          (!secure && configured.protocol === 'http:' && loopback))) passkeyHost = configured.hostname;
+    } catch { /* Ignore invalid passkey origins. */ }
+  }
   function cookies(req) {
     const result = {};
     for (const item of (req.headers.cookie || '').split(';')) {
@@ -26,6 +38,9 @@ function createAccountRouter({ url = process.env.SUPABASE_URL, key = process.env
     return result;
   }
   function clear(res) { Object.values(names).forEach(name => res.clearCookie(name, cookieOptions)); res.clearCookie(pendingName, pendingOptions); }
+  function clearPasskeyProof(res) {
+    Object.values(passkeyCookies).forEach(name => res.clearCookie(name, cookieOptions));
+  }
   function clearConnectorProof(res) {
     for (const provider of ['gmail', 'slack', 'instagram', 'facebook']) {
       res.clearCookie((secure ? '__Host-' : '') + 'confluence-' + provider, pendingOptions);
@@ -60,7 +75,7 @@ function createAccountRouter({ url = process.env.SUPABASE_URL, key = process.env
     return data;
   }
   router.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
-  router.get('/config', (_req, res) => res.json({ enabled }));
+  router.get('/config', (_req, res) => res.json({ enabled, ...(passkeyHost ? { passkeys:true } : {}) }));
   router.use((req, res, next) => {
     if (!enabled) return res.status(503).json({ error: 'Email sign-in is not configured yet. You can still use this device locally.' });
     if (req.method !== 'GET') {
@@ -72,8 +87,9 @@ function createAccountRouter({ url = process.env.SUPABASE_URL, key = process.env
     }
     next();
   });
+  const emailRateLimit = 'Too many sign-in emails were requested. Wait before requesting one fresh link.';
   const limiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false,
-    message: { error: 'Too many sign-in attempts. Please wait before trying again.' } });
+    message: req => ({ error:req.path === '/link' ? emailRateLimit : 'Too many sign-in attempts. Please wait before trying again.' }) });
   router.post('/link', limiter, async (req, res) => {
     const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const name = typeof req.body.name === 'string' ? req.body.name.trim().slice(0, 100) : '';
@@ -96,10 +112,10 @@ function createAccountRouter({ url = process.env.SUPABASE_URL, key = process.env
       const limited = error.status === 429 || ['over_email_send_rate_limit', 'over_request_rate_limit'].includes(error.providerCode);
       const unauthorized = ['email_address_not_authorized', 'email_address_not_allowed'].includes(error.providerCode);
       const message = limited
-        ? 'Supabase has temporarily limited email sending. Its built-in sender allows only two emails per hour per project. Stop retrying until the allowance resets, or configure custom SMTP.'
+        ? emailRateLimit
         : unauthorized
-          ? 'Supabase did not authorize this recipient. The default sender only emails project team members; other users need custom SMTP.'
-          : 'Could not send the sign-in link. Email delivery failed; check Supabase Auth logs before retrying. This does not mean your email address is unauthorized.';
+          ? 'We couldn’t send a sign-in link to that address. Check the address or open a saved local profile.'
+          : 'We couldn’t send your sign-in email. Please try again later.';
       res.status(limited ? 429 : 502).json({ error: message, code: error.providerCode || 'delivery_unavailable' });
     }
   });
@@ -129,6 +145,7 @@ function createAccountRouter({ url = process.env.SUPABASE_URL, key = process.env
       clearConnectorProof(res);
       save(res, session, pending.remember === true);
       res.clearCookie(pendingName, pendingOptions);
+      if (passkeyHost) clearPasskeyProof(res);
       console.info('Account callback: verified session created.');
       return res.redirect(303, destination('signed-in'));
     } catch (error) {
@@ -157,30 +174,124 @@ function createAccountRouter({ url = process.env.SUPABASE_URL, key = process.env
       const user = publicUser(session.user);
       clearConnectorProof(res);
       save(res, session, req.body.remember === true);
+      if (passkeyHost) clearPasskeyProof(res);
       res.json({ user });
     } catch (error) {
       res.status(error.status === 429 ? 429 : error.status >= 500 || !error.status ? 502 : 401)
         .json({ error: 'Could not verify that code. Check it or request a new one.' });
     }
   });
-  async function loadSession(req, res) {
+  async function loadVerifiedSession(req, res) {
     const stored = cookies(req);
     if (!stored[names.access] && !stored[names.refresh]) return null;
     try {
       if (stored[names.access]) {
-        try { return publicUser(await request('user', undefined, stored[names.access])); }
+        try {
+          const user = publicUser(await request('user', undefined, stored[names.access]));
+          return { user, accessToken:stored[names.access] };
+        }
         catch (error) { if (![401, 403].includes(error.status)) throw error; }
       }
       if (!stored[names.refresh]) { clear(res); clearConnectorProof(res); return null; }
       const session = await request('token?grant_type=refresh_token', { refresh_token: stored[names.refresh] });
       const user = publicUser(session.user);
       save(res, session, stored[names.remember] === '1');
-      return user;
+      return { user, accessToken:session.access_token };
     } catch (error) {
       if ([400, 401, 403].includes(error.status)) { clear(res); clearConnectorProof(res); return null; }
       throw error;
     }
   }
+  async function loadSession(req, res) {
+    return (await loadVerifiedSession(req, res))?.user ?? null;
+  }
+
+  const passkeyRateLimit = 'Too many passkey attempts. Wait before trying again or sign in by email.';
+  const passkeyLimit = rateLimit({ windowMs:15 * 60 * 1000, max:30, standardHeaders:true, legacyHeaders:false,
+    message:{ error:passkeyRateLimit } });
+  const challengeIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+  router.use('/passkey', (_req, res, next) => {
+    if (!passkeyHost) return res.status(404).json({ error:'Passkeys are unavailable. You can sign in by email.' });
+    next();
+  });
+
+  function passkeyError(res, error, registration) {
+    if (error.status === 429) return res.status(429).json({ error:passkeyRateLimit });
+    if (error.providerCode === 'passkey_disabled' || error.status === 404 || !error.status || error.status >= 500) {
+      return res.status(503).json({ error:'Passkeys are unavailable right now. You can sign in by email.' });
+    }
+    if (registration && error.providerCode === 'webauthn_credential_exists') {
+      return res.status(409).json({ error:'This passkey is already registered.' });
+    }
+    if (registration && error.providerCode === 'too_many_passkeys') {
+      return res.status(409).json({ error:'This account has reached its passkey limit.' });
+    }
+    return res.status(registration ? 400 : 401).json({ error:registration
+      ? 'Could not add this passkey. Try again from your Lake account.'
+      : 'Could not verify this passkey. Try again or sign in by email.' });
+  }
+
+  for (const [path, kind] of [['register','registration'], ['sign-in','authentication']]) {
+    const registration = kind === 'registration';
+    const cookie = passkeyCookies[kind];
+    const endpoint = 'passkeys/' + kind;
+    router.post('/passkey/' + path + '/options', passkeyLimit, async (req, res) => {
+      try {
+        const session = registration ? await loadVerifiedSession(req, res) : null;
+        if (registration && !session) return res.status(401).json({ error:'Sign in to the Lake before adding a passkey.' });
+        const { challenge_id:challengeId, options, expires_at:expiresAt } = await request(endpoint + '/options', {}, session?.accessToken);
+        const rpId = registration ? options?.rp?.id : options?.rpId;
+        const now = Date.now();
+        const expires = Math.min(expiresAt * 1000, now + passkeyLifetime);
+        if (typeof challengeId !== 'string' || !challengeIdPattern.test(challengeId) ||
+            typeof options?.challenge !== 'string' || !options.challenge ||
+            (rpId !== undefined && (typeof rpId !== 'string' ||
+              (passkeyHost !== rpId && !passkeyHost.endsWith('.' + rpId)))) ||
+            !Number.isSafeInteger(expiresAt) || expires <= now) throw new Error('Invalid passkey options');
+        res.cookie(cookie, JSON.stringify({ challengeId, expires, owner:session?.user.id }),
+          { ...cookieOptions, maxAge:expires - now });
+        res.json({ challengeId, options });
+      } catch (error) { passkeyError(res, error, registration); }
+    });
+    router.post('/passkey/' + path + '/verify', passkeyLimit, async (req, res) => {
+      const { challengeId, credential } = req.body || {};
+      const response = credential?.response;
+      const fields = registration ? ['clientDataJSON','attestationObject'] : ['clientDataJSON','authenticatorData','signature'];
+      const nonemptyString = value => typeof value === 'string' && value.length > 0;
+      if (typeof challengeId !== 'string' || !challengeIdPattern.test(challengeId) ||
+          credential?.type !== 'public-key' || !nonemptyString(credential.id) || !nonemptyString(credential.rawId) ||
+          !fields.every(field => nonemptyString(response?.[field])) ||
+          Buffer.byteLength(JSON.stringify(req.body)) > 64 * 1024) {
+        return res.status(400).json({ error:'Invalid passkey response. Start again.' });
+      }
+      let proof;
+      try { proof = JSON.parse(cookies(req)[cookie] || 'null'); } catch {}
+      const now = Date.now();
+      if (proof?.challengeId !== challengeId || !Number.isSafeInteger(proof.expires) ||
+          proof.expires <= now || proof.expires > now + passkeyLifetime) {
+        return res.status(400).json({ error:'This passkey request expired or began in a different browser. Start again here.' });
+      }
+      try {
+        const session = registration ? await loadVerifiedSession(req, res) : null;
+        if (registration && (!session || session.user.id !== proof.owner)) {
+          return res.status(401).json({ error:'Sign in to the Lake before adding a passkey.' });
+        }
+        res.clearCookie(cookie, cookieOptions);
+        const result = await request(endpoint + '/verify', { challenge_id:challengeId, credential }, session?.accessToken);
+        if (registration) {
+          if (!nonemptyString(result?.id)) throw new Error('Invalid passkey registration');
+        } else {
+          publicUser(result.user);
+          save(res, result, req.body.remember === true);
+          clearConnectorProof(res);
+          res.clearCookie(pendingName, pendingOptions);
+          res.clearCookie(passkeyCookies.registration, cookieOptions);
+        }
+        res.json({ ok:true });
+      } catch (error) { passkeyError(res, error, registration); }
+    });
+  }
+
   router.useSession = async (req, res, next) => {
     try {
       req.lakeAccount = enabled ? await loadSession(req, res) : null;
@@ -203,6 +314,7 @@ function createAccountRouter({ url = process.env.SUPABASE_URL, key = process.env
     try { if (stored[names.access]) await request('logout?scope=local', {}, stored[names.access]); }
     catch { /* Local credentials must be removed even during a provider outage. */ }
     clear(res);
+    if (passkeyHost) clearPasskeyProof(res);
     clearConnectorProof(res);
     res.json({ ok: true });
   });

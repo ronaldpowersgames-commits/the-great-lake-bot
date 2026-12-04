@@ -11,8 +11,8 @@ const messages = {
   'connection-failed': 'Connection failed or was cancelled. Check the OAuth registration and try again.',
   'disconnect-first': 'A different account is already connected for this provider. Disconnect it first to switch accounts.',
   'signed-in': 'Lake account verified.',
-  'sign-in-failed': 'That link could not be used. Try the newest Lake email in the browser profile that requested it before sending another.',
-  'sign-in-browser-required': 'This browser profile has no active Lake sign-in request. Open the newest link in the profile that requested it.',
+  'sign-in-failed': 'That link could not be used. Try the newest Lake email on the device and in the browser profile that requested it.',
+  'sign-in-browser-required': 'Open the newest sign-in link on the device and in the browser profile that requested it. Copy it from the email and paste it into that browser’s address bar if needed.',
   connection_changed: 'The connection changed while data was being retrieved. Try again.',
   provider_rate_limited: 'The provider has rate-limited this request. Try again after the indicated wait.',
   source_paused: 'Enable the SOURCE pairing first.',
@@ -399,9 +399,24 @@ async function loadAudit(offset = 0) {
 }
 
 bindForm('sign-in', async () => {
-  await api('/account/link', { email: $('email').value, remember: $('remember').checked });
-  notify('Open the newest Lake sign-in link in this browser profile. If Gmail is in another profile, copy the link here.');
+  $('passkey-sign-in').disabled = true;
+  try {
+    await api('/account/link', { email: $('email').value, remember: $('remember').checked });
+    notify('Check your email. Open the newest Lake sign-in link on this device in this browser profile. If your mail app opens links in a different browser, copy the link from the email and paste it into this browser’s address bar.');
+  } finally {
+    $('passkey-sign-in').disabled = false;
+  }
 });
+$('passkey-sign-in').addEventListener('click', event => busy(event.currentTarget, async () => {
+  $('email-sign-in').disabled = true;
+  notify('Follow your device’s passkey prompt.');
+  try {
+    await LakePasskeys.run('sign-in', { request: (path, body) => api('/account/' + path, body), remember: $('remember').checked });
+    location.replace('/connections.html?status=signed-in');
+  } finally {
+    $('email-sign-in').disabled = false;
+  }
+}));
 bindForm('lake-package-import', async () => {
   const file = $('lake-package-file').files[0];
   if (!file || !/\.(zip|lake|json)$/i.test(file.name)) throw new Error('Choose a Lake ZIP, .lake, or JSON package.');
@@ -477,7 +492,11 @@ async function start() {
       } catch (error) { notify(error.message); }
     } else notify('Connection storage setup is required.');
   } else {
-    $('account-status').textContent = !config?.enabled ? 'Lake account setup required.' : 'Sign in to manage direct connections.';
+    const passkeys = config?.passkeys === true && Boolean(globalThis.LakePasskeys?.supported());
+    $('passkey-sign-in').hidden = !passkeys;
+    $('account-status').textContent = !config?.enabled ? 'Lake account setup required.' : passkeys
+      ? 'Use a saved passkey or request a one-time email link to open in this browser.'
+      : 'We’ll email you a one-time sign-in link. Open it on this device in the same browser profile.';
     $('sign-in').hidden = !config?.enabled;
   }
 }

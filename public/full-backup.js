@@ -1,4 +1,8 @@
 (function (root) {
+  function isProfileImageDataURL(value) {
+    return typeof value === 'string' && /^data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=]+$/i.test(value);
+  }
+
   function build({ user, sessions, current, crew, suggestedCrew, profilePic, settings, folders = [], now = new Date().toISOString() }) {
     const conversations = [...sessions];
     if (current?.history?.length) {
@@ -120,6 +124,7 @@
     }
     return data;
   }
-  if (typeof module !== 'undefined' && module.exports) module.exports = { build, encrypt, decrypt, validate, validatePortable, snapshotPdf };
-  else root.LakeFullBackup = { build, encrypt, decrypt, validate, validatePortable, snapshotPdf };
+  const api = { build, encrypt, decrypt, validate, validatePortable, snapshotPdf, isProfileImageDataURL };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.LakeFullBackup = api;
 })(typeof window === 'undefined' ? globalThis : window);

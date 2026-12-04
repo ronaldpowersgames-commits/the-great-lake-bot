@@ -1223,6 +1223,11 @@ button.depths-option { width:100%; text-align:start; font-family:inherit; backgr
 .crew-modal-field select:focus,
 .crew-modal-field textarea:focus { border-color: var(--lake-glow); }
 .crew-modal-field textarea { resize: none; height: 66px; line-height: 1.5; }
+.crew-avatar-edit { display:flex; align-items:center; gap:10px; margin-bottom:10px; }
+.crew-avatar-edit-actions { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+.crew-avatar-emoji-options { display:flex; flex-wrap:wrap; gap:5px; margin-top:7px; }
+.crew-avatar-emoji-options button { min-width:36px; min-height:34px; padding:4px; font-size:16px; }
+#crewAvatarPreview { width:44px; height:44px; }
 .crew-modal-preferences{margin:4px 0 13px;border:1px solid var(--dock-border);border-radius:10px;background:rgba(45,140,240,.035)}
 .crew-modal-preferences>summary{padding:10px 12px;cursor:pointer;color:var(--text-secondary);font-size:12px;font-weight:650;list-style:none}
 .crew-modal-preferences>summary::-webkit-details-marker{display:none}
@@ -1267,6 +1272,7 @@ button.depths-option { width:100%; text-align:start; font-family:inherit; backgr
 }
 .crew-card-header  { display: flex; align-items: center; gap: 14px; padding: 18px; border-bottom: 1px solid var(--dock-border); flex-shrink: 0; max-height: 170px; overflow: auto; }
 .crew-card-avatar  { width: 54px; height: 54px; border-radius: 17px; display: flex; align-items: center; justify-content: center; font-size: 22px; font-weight: 800; color: white; flex-shrink: 0; }
+.crew-card-avatar img { width:100%; height:100%; border-radius:inherit; object-fit:cover; }
 .crew-card-info    { flex: 1; min-width: 0; }
 .crew-card-name    { font-size: 17px; font-weight: 700; color: var(--text-primary); margin-bottom: 2px; overflow-wrap: anywhere; }
 .crew-card-nickname { font-size: 12px; color: var(--text-secondary); overflow-wrap: anywhere; }
@@ -1564,6 +1570,10 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
     <h3>Sign in to The Great Lake</h3>
     <p class="login-status" id="loginStatus" role="status" aria-live="polite">Checking your Lake account…</p>
     <form id="lakeAccountLogin" hidden>
+      <div id="lakePasskeyLogin" hidden>
+        <button class="login-btn" id="lakeSignInPasskey" type="button" onclick="signInWithLakePasskey()">Sign in with a passkey</button>
+        <div class="login-divider">or use email</div>
+      </div>
       <div class="login-field">
         <label for="loginEmail">Email address</label>
         <input type="email" id="loginEmail" placeholder="you@example.com" autocomplete="email" maxlength="254" required>
@@ -1592,7 +1602,7 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
     <input type="file" id="profilePicInput" accept="image/*" onchange="handleProfilePic(event)">
     <div class="login-divider">or</div>
     <button class="login-guest-btn" id="resumeLocalLake" type="button" hidden>Open saved local profile</button>
-    <button class="login-guest-btn" type="button" onclick="doGuestLogin()">Continue as Guest</button>
+    <button class="login-guest-btn" id="lakeGuestLogin" type="button" onclick="doGuestLogin()">Continue as Guest</button>
   </div>
   <div class="login-install-hint" id="installHint" style="display:none">
     📱 <strong>Install as App:</strong> Tap your browser's share button → "Add to Home Screen"
@@ -1970,6 +1980,12 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
       <p class="mode-continuity">Pick a Lake avatar or upload a photo that feels like you.</p>
       <div id="lakeAvatarChoices" style="display:flex;flex-wrap:wrap;gap:6px"></div>
     </details>
+    <div class="depths-section" id="lakePasskeySettings" hidden>
+      <h4>Passkeys</h4>
+      <p class="mode-continuity">Sign in with your device’s face unlock, fingerprint, PIN, or security key.</p>
+      <button class="depths-option" id="lakeRegisterPasskey" type="button" onclick="registerLakePasskey()">Add a passkey</button>
+      <p class="mode-continuity" id="lakePasskeyStatus" role="status" aria-live="polite"></p>
+    </div>
     <div class="depths-section crew-modal-field">
       <label for="myChatAliases">My Chat Names / Handles</label>
       <input id="myChatAliases" type="text" placeholder="User, Ronnie, Ron" onchange="saveMyChatAliases()">
@@ -2101,7 +2117,7 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
       <p>Write or edit your own context anywhere in Your notes. As the Lake learns, its observations appear below. Use Remove beside an observation, then Save. Link entries only when they refer to the same person.</p>
       <button type="button" class="crew-modal-cancel" onclick="askAboutCrewEditor()">🌊 Ask the Lake about Crew</button>
     </div>
-    <div class="crew-modal-field"><label for="crewModalName">Real name</label><input type="text" id="crewModalName" placeholder="How you know them..."></div>
+    <div class="crew-modal-field"><label for="crewModalName">Real name</label><input type="text" id="crewModalName" placeholder="How you know them..." oninput="previewCrewEditorAvatar()"></div>
     <div class="crew-modal-field"><label for="crewModalNickname">Aliases / other names</label><input type="text" id="crewModalNickname" placeholder="e.g. User, Ronnie, Ron"></div>
     <div class="crew-modal-field" id="crewMatchField" hidden><label for="crewMatchSelect">Link to an existing Crew member</label><select id="crewMatchSelect"></select></div>
     <div class="crew-modal-field"><label><input id="crewModalSelf" type="checkbox"> ⭐ This is me</label></div>
@@ -2127,7 +2143,30 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
         <div class="crew-modal-field"><label><input id="crewModalVisible" type="checkbox" checked> Show in sidebar</label></div>
       </div>
     </details>
-    <div class="crew-modal-field"><label for="crewModalEmoji">Avatar emoji</label><input type="text" id="crewModalEmoji" placeholder="e.g. 🦈 🌊 🔥 🦊"></div>
+    <div class="crew-modal-field">
+      <div class="crew-avatar-edit">
+        <div class="crew-avatar" id="crewAvatarPreview" aria-hidden="true"></div>
+        <div id="crewPhotoControls">
+          <div class="crew-avatar-edit-actions">
+            <button type="button" class="crew-modal-cancel" id="crewModalChoosePhoto" onclick="document.getElementById('crewModalPhoto').click()">Add photo</button>
+            <button type="button" class="crew-modal-cancel" id="crewModalRemovePhoto" onclick="removeCrewAvatarPhoto()" hidden>Remove photo</button>
+          </div>
+          <input type="file" id="crewModalPhoto" accept="image/*" aria-label="Crew photo" hidden onchange="chooseCrewAvatarPhoto(this)">
+        </div>
+        <p id="crewSelfPhotoHint" class="crew-editor-note" hidden>This Crew card uses your Lake profile photo.</p>
+      </div>
+      <p class="crew-editor-note" id="crewPhotoStatus" role="status" hidden></p>
+      <label for="crewModalEmoji">Avatar emoji</label>
+      <input type="text" id="crewModalEmoji" placeholder="Choose below or paste an emoji" oninput="onCrewAvatarEmojiInput()">
+      <div class="crew-avatar-emoji-options" role="group" aria-label="Choose an avatar emoji">
+        <button type="button" class="crew-modal-cancel" aria-label="Use wave emoji" onclick="useCrewAvatarEmoji('🌊')">🌊</button>
+        <button type="button" class="crew-modal-cancel" aria-label="Use star emoji" onclick="useCrewAvatarEmoji('⭐')">⭐</button>
+        <button type="button" class="crew-modal-cancel" aria-label="Use shark emoji" onclick="useCrewAvatarEmoji('🦈')">🦈</button>
+        <button type="button" class="crew-modal-cancel" aria-label="Use fox emoji" onclick="useCrewAvatarEmoji('🦊')">🦊</button>
+        <button type="button" class="crew-modal-cancel" aria-label="Use sparkles emoji" onclick="useCrewAvatarEmoji('✨')">✨</button>
+        <button type="button" class="crew-modal-cancel" aria-label="Use lightning emoji" onclick="useCrewAvatarEmoji('⚡')">⚡</button>
+      </div>
+    </div>
     <div class="crew-modal-actions">
       <button class="crew-modal-cancel" onclick="closeCrewModal()">Cancel</button>
       <button class="crew-modal-delete" id="crewModalDelete" style="display:none" onclick="deleteCrewFromModal()">🗑</button>
@@ -2589,6 +2628,7 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
 <script src="/mirror-mode.js"></script>
 <script src="/session-store.js"></script>
 <script src="/lake-sync.js"></script>
+<script src="/lake-passkeys.js"></script>
 <script src="/snapshot-context.js"></script>
 <script src="/full-backup.js"></script>
 <script src="/memory-anchors.js"></script>
@@ -3630,6 +3670,8 @@ function handleProfilePic(event) {
     localStorage.setItem(storageKey('profilePic'), currentProfilePic);
     localStorage.removeItem(storageKey('avatarChoice'));
     updateAllProfilePics(currentProfilePic);
+    renderCrew();
+    document.dispatchEvent(new Event('lake-data-saved'));
   };
   reader.readAsDataURL(file);
 }
@@ -3679,6 +3721,8 @@ function setLakeLoginStatus(message) {
   document.getElementById('loginStatus').textContent = message;
 }
 
+let lakePasskeysAvailable = false;
+
 async function lakeAccountRequest(path, data) {
   const response = await fetch('/account/' + path, data === undefined ? { cache: 'no-store' } : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data)
@@ -3688,11 +3732,51 @@ async function lakeAccountRequest(path, data) {
   return result;
 }
 
+function setLakeSignInBusy(busy) {
+  for (const id of ['sendLakeLink', 'lakeSignInPasskey', 'resumeLocalLake', 'lakeGuestLogin']) {
+    document.getElementById(id).disabled = busy;
+  }
+}
+
+async function signInWithLakePasskey() {
+  if (!lakePasskeysAvailable || document.getElementById('lakeSignInPasskey').disabled) return;
+  setLakeSignInBusy(true);
+  setLakeLoginStatus('Follow your device’s passkey prompt.');
+  try {
+    await LakePasskeys.run('sign-in', {
+      request: lakeAccountRequest,
+      remember: document.getElementById('loginRemember').checked
+    });
+    await restoreLakeAccount();
+    if (!verifiedLakeAccount) setLakeLoginStatus('The Lake could not confirm your session. Try the passkey again or use email.');
+  } catch (error) {
+    setLakeLoginStatus(error.message);
+  } finally {
+    setLakeSignInBusy(false);
+  }
+}
+
+async function registerLakePasskey() {
+  const button = document.getElementById('lakeRegisterPasskey');
+  if (!lakePasskeysAvailable || !verifiedLakeAccount || button.disabled) return;
+  const status = document.getElementById('lakePasskeyStatus');
+  button.disabled = true;
+  status.textContent = 'Follow your device’s passkey prompt.';
+  try {
+    await LakePasskeys.run('register', { request: lakeAccountRequest });
+    status.textContent = 'Passkey added. You can use it the next time you sign in.';
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
 document.getElementById('lakeAccountLogin').addEventListener('submit', async event => {
   event.preventDefault();
   const send = document.getElementById('sendLakeLink');
   if (send.disabled) return;
-  send.disabled = true;
+  setLakeSignInBusy(true);
   setLakeLoginStatus('Sending your sign-in link…');
   try {
     await lakeAccountRequest('link', {
@@ -3700,11 +3784,11 @@ document.getElementById('lakeAccountLogin').addEventListener('submit', async eve
       remember: document.getElementById('loginRemember').checked,
       surface: 'launch', packageId: stagedLakePackageId
     });
-    setLakeLoginStatus('Open the newest Lake sign-in link in this browser profile. If you read email in another profile, copy the link here.');
+    setLakeLoginStatus('Check your email. Open the newest Lake sign-in link on this device in this browser profile. If your mail app opens links in a different browser, copy the link from the email and paste it into this browser’s address bar.');
   } catch (error) {
     setLakeLoginStatus(error.message);
   } finally {
-    send.disabled = false;
+    setLakeSignInBusy(false);
   }
 });
 
@@ -3735,6 +3819,8 @@ async function restoreLakeAccount() {
   }
   try {
     const config = await lakeAccountRequest('config');
+    lakePasskeysAvailable = config.enabled && config.passkeys === true && Boolean(globalThis.LakePasskeys?.supported());
+    document.getElementById('lakePasskeyLogin').hidden = !lakePasskeysAvailable;
     if (!config.enabled) {
       setLakeLoginStatus('Open a profile stored on this device.');
       document.getElementById('localLakeLogin').hidden = false;
@@ -3770,10 +3856,13 @@ async function restoreLakeAccount() {
     }
     const messages = {
       'signed-in': 'The Lake could not confirm your session. Request a fresh link in this browser.',
-      'sign-in-failed': 'The sign-in link could not be used. Request a fresh link in this browser.',
-      'sign-in-browser-required': 'Open the newest sign-in link in the browser profile that requested it.'
+      'sign-in-failed': 'That link could not be used. Try the newest Lake email on the device and in the browser profile that requested it.',
+      'sign-in-browser-required': 'Open the newest sign-in link on the device and in the browser profile that requested it. Copy it from the email and paste it into that browser’s address bar if needed.'
     };
-    setLakeLoginStatus(Object.hasOwn(messages, status) ? messages[status] : '');
+    const signInHint = lakePasskeysAvailable
+      ? 'Use a saved passkey or request a one-time email link to open in this browser.'
+      : 'We’ll email you a one-time sign-in link. Open it on this device in the same browser profile.';
+    setLakeLoginStatus(Object.hasOwn(messages, status) ? messages[status] : signInHint);
     document.getElementById('lakeAccountLogin').hidden = false;
     resume.hidden = !local;
   } catch {
@@ -3789,6 +3878,7 @@ function doGuestLogin() {
 
 async function enterLake() {
   document.getElementById('loginScreen').classList.add('hidden');
+  document.getElementById('lakePasskeySettings').hidden = !verifiedLakeAccount || !lakePasskeysAvailable;
   if (verifiedLakeAccount) document.getElementById('lakeLogout').textContent = 'Sign out of The Lake';
   document.getElementById('dockUserName').textContent    = currentUser.name;
   document.getElementById('depthsProfileName').textContent = currentUser.name;
@@ -3872,7 +3962,7 @@ function startAccountSync() {
       }
       for (const [id, edit] of edits) {
         if (edit.next === null) continue;
-        if (id === 'value:profilePic' && !/^data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=]+$/i.test(edit.next)) {
+        if (id === 'value:profilePic' && !LakeFullBackup.isProfileImageDataURL(edit.next)) {
           throw new Error('A synced profile picture was invalid. Your local data was kept.');
         }
         if (values.has(id)) continue;
@@ -4469,6 +4559,8 @@ let crewEditorDirty = false;
 let crewEditorSource;
 let crewEditorBaseline;
 let crewEditorReturnFocus;
+let crewEditorPicture;
+let crewPhotoRequest;
 const crewRemovedNotes = new Set();
 const crewEditor = document.getElementById('crewModalOverlay');
 crewEditor.addEventListener('input',()=>{crewEditorDirty=true;});
@@ -4618,10 +4710,97 @@ function moveCrewMember(index,direction){
   catch{[crewMembers[index],crewMembers[target]]=[crewMembers[target],crewMembers[index]];renderCrew();showToast('Crew order could not be saved.');}
 }
 
+const crewAvatarColors = ['#4fc3f7,#0288d1','#ce93d8,#7b1fa2','#ffb74d,#f57c00','#81c784,#388e3c','#ff8a80,#d32f2f','#80cbc4,#00796b'];
+function crewAvatar(member, index = 0) {
+  const profilePhoto = member.isSelf && LakeFullBackup.isProfileImageDataURL(currentProfilePic) ? currentProfilePic : '';
+  const emoji = typeof member.emoji === 'string' ? member.emoji : '';
+  const picture = profilePhoto || (!emoji && LakeOrganization.isCrewPicture(member.picture) ? member.picture : '');
+  const initial = (Array.from(member.name?.trim() || '')[0] || '?').toUpperCase();
+  return {
+    background: picture || emoji ? 'none' : 'linear-gradient(135deg,' + crewAvatarColors[index % crewAvatarColors.length] + ')',
+    html: picture ? '<img src="' + picture + '" alt="">' : escapeHTML(emoji || initial)
+  };
+}
+
+function paintCrewAvatar(element, member, index) {
+  const avatar = crewAvatar(member, index);
+  element.style.background = avatar.background;
+  element.innerHTML = avatar.html;
+}
+
+function previewCrewEditorAvatar() {
+  const member = readCrewEditor();
+  paintCrewAvatar(document.getElementById('crewAvatarPreview'), member, Math.max(0, crewModalIndex));
+  document.getElementById('crewPhotoControls').hidden = member.isSelf;
+  document.getElementById('crewSelfPhotoHint').hidden = !member.isSelf;
+  document.getElementById('crewModalChoosePhoto').textContent = crewEditorPicture ? 'Change photo' : 'Add photo';
+  document.getElementById('crewModalRemovePhoto').hidden = !crewEditorPicture;
+}
+
+function showCrewPhotoStatus(message = '') {
+  const status = document.getElementById('crewPhotoStatus');
+  status.textContent = message;
+  status.hidden = !message;
+}
+
+function onCrewAvatarEmojiInput() {
+  if (crewPhotoRequest) {
+    crewPhotoRequest = null;
+    showCrewPhotoStatus();
+  }
+  previewCrewEditorAvatar();
+}
+
+function useCrewAvatarEmoji(emoji) {
+  const input = document.getElementById('crewModalEmoji');
+  input.value = emoji;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+async function chooseCrewAvatarPhoto(input) {
+  const file = input.files[0];
+  input.value = '';
+  if (!file) return;
+  const request = {};
+  crewPhotoRequest = request;
+  showCrewPhotoStatus('Preparing photo…');
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    if (crewPhotoRequest !== request) return;
+    const edge = Math.min(image.naturalWidth, image.naturalHeight);
+    if (!edge) throw new Error('The image has no pixels.');
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = Math.min(edge, 192);
+    const ctx = canvas.getContext('2d', { alpha: false });
+    ctx.drawImage(image, (image.naturalWidth - edge) / 2, (image.naturalHeight - edge) / 2, edge, edge, 0, 0, canvas.width, canvas.height);
+    const picture = canvas.toDataURL('image/jpeg', 0.84);
+    if (!LakeOrganization.isCrewPicture(picture)) throw new Error('The image could not be saved as a photo.');
+    crewEditorPicture = picture;
+    useCrewAvatarEmoji('');
+    showCrewPhotoStatus();
+  } catch {
+    if (crewPhotoRequest === request) showCrewPhotoStatus('Could not open that image. Try a JPG or PNG.');
+  } finally {
+    URL.revokeObjectURL(url);
+    if (crewPhotoRequest === request) crewPhotoRequest = null;
+  }
+}
+
+function removeCrewAvatarPhoto() {
+  crewPhotoRequest = null;
+  crewEditorPicture = undefined;
+  crewEditorDirty = true;
+  showCrewPhotoStatus();
+  previewCrewEditorAvatar();
+  document.getElementById('crewModalChoosePhoto').focus();
+}
+
 function renderCrew() {
   const list   = document.getElementById('crewList');
   if (!list) return;
-  const colors = ['#4fc3f7,#0288d1','#ce93d8,#7b1fa2','#ffb74d,#f57c00','#81c784,#388e3c','#ff8a80,#d32f2f','#80cbc4,#00796b'];
   let suggestedHTML = '';
   if (suggestedCrew.length > 0) {
     suggestedHTML = `<div class="suggested-crew-section">
@@ -4638,12 +4817,11 @@ function renderCrew() {
   document.querySelectorAll('[data-crew-sort]').forEach(select=>select.value=mode);
   const crewHTML = orderedCrewEntries(mode).map(([idx,member]) => {
     if(member.hidden)return '';
-    const color       = colors[idx % colors.length];
-    const initial     = member.emoji || (member.name.trim()[0] || '?').toUpperCase();
+    const avatar      = crewAvatar(member, idx);
     const displayName = member.codename || member.name;
     const nickname    = member.nickname ? `<span style="color:var(--text-dim);font-size:11px">${escapeHTML(member.nickname)}</span>` : '';
     return `<div class="crew-item" onclick="openCrewProfile(${idx})">
-      <div class="crew-avatar" style="background:${member.emoji ? 'none' : `linear-gradient(135deg,${color})`}">${escapeHTML(initial)}</div>
+      <div class="crew-avatar" style="background:${avatar.background}">${avatar.html}</div>
       <div style="flex:1;min-width:0"><div class="crew-name">${member.isSelf ? '<span title="This is you" aria-label="This is you">⭐</span> ' : ''}${escapeHTML(displayName)}</div>${nickname}</div>
       <button class="tide-delete" onclick="removeCrew(event,${idx})">🗑</button>
     </div>`;
@@ -4678,6 +4856,9 @@ function openCrewModal(mode, idx = -1, prefill = '') {
   crewEditorReturnFocus=document.activeElement;
   crewEditorSource=source;
   crewEditorDirty=false;
+  crewEditorPicture=LakeOrganization.isCrewPicture(source.picture) ? source.picture : undefined;
+  crewPhotoRequest=null;
+  showCrewPhotoStatus();
   crewRemovedNotes.clear();
   for(const [suffix,field] of Object.entries({
     Name:'name',Nickname:'nickname',Role:'role',Organization:'organization',Relationship:'relationship',
@@ -4697,9 +4878,10 @@ function openCrewModal(mode, idx = -1, prefill = '') {
   const selfInput=document.getElementById('crewModalSelf');
   selfInput.checked=Boolean(isSelf);
   let selfChanged=false;
-  selfInput.onchange=()=>{selfChanged=true;};
+  selfInput.onchange=()=>{selfChanged=true;previewCrewEditorAvatar();};
   matchSelect.onchange=()=>{
     if(!selfChanged)selfInput.checked=Boolean(isSelf || selectedCrewLink()?.isSelf);
+    previewCrewEditorAvatar();
   };
   const review=document.getElementById('crewReviewInfo');
   review.textContent=[
@@ -4715,6 +4897,7 @@ function openCrewModal(mode, idx = -1, prefill = '') {
   toggleCrewEditorHelp(false);
   updateCrewCodenameSuggestion();
   crewEditorBaseline=readCrewEditor();
+  previewCrewEditorAvatar();
   deleteBtn.style.display=mode==='edit'?'block':'none';
   crewEditor.classList.add('show');
   crewEditor.querySelector('.crew-modal').scrollTop=0;
@@ -4724,6 +4907,7 @@ function openCrewModal(mode, idx = -1, prefill = '') {
 function closeCrewModal(){
   if(crewEditorDirty && !confirm('Discard unsaved changes to this Crew member?'))return false;
   crewEditorDirty=false;
+  crewPhotoRequest=null;
   crewEditor.classList.remove('show');
   if(crewEditorReturnFocus?.isConnected)crewEditorReturnFocus.focus({preventScroll:true});
   return true;
@@ -4740,6 +4924,7 @@ function readCrewEditor(){
     isSelf:document.getElementById('crewModalSelf').checked,
     codename: document.getElementById('crewModalCodename').value.trim(),
     emoji:    document.getElementById('crewModalEmoji').value.trim(),
+    picture:  crewEditorPicture,
     context:  document.getElementById('crewModalContext').value.trim()
   };
 }
@@ -4750,6 +4935,7 @@ function selectedCrewLink(){
 }
 
 function saveCrewFromModal() {
+  if(crewPhotoRequest){showToast('Wait for the Crew photo to finish preparing.');return;}
   if(crewModalMode==='edit')crewModalIndex=crewMembers.findIndex(person=>person.id===crewEditorSource.id);
   if(crewModalMode==='approve')crewModalIndex=suggestedCrew.indexOf(crewEditorSource);
   if(crewModalMode!=='add' && crewModalIndex<0){showToast('This Crew entry changed. Reopen the latest version to edit it.');return;}
@@ -4791,7 +4977,10 @@ function saveCrewFromModal() {
       if(member.communicationStyle)existing.communicationStyle=member.communicationStyle;
       if(member.codename)existing.codename=member.codename;
       else if(member.suggestedCodename && !existing.codename)existing.suggestedCodename=member.suggestedCodename;
-      if(member.emoji)existing.emoji=member.emoji;
+      if(member.picture){
+        existing.picture=member.picture;
+        existing.emoji=member.emoji;
+      }else if(member.emoji)existing.emoji=member.emoji;
       existing.context = [existing.context, member.context].filter(Boolean).join('\n\n');
       for (const observation of observations) {
         existing.observations = existing.observations || [];
@@ -4841,10 +5030,7 @@ function openCrewProfile(idx) {
   if (!member) return;
   crewCardIndex = idx;
   crewCardReturnFocus=document.activeElement;
-  const colors = ['#4fc3f7,#0288d1','#ce93d8,#7b1fa2','#ffb74d,#f57c00','#81c784,#388e3c','#ff8a80,#d32f2f','#80cbc4,#00796b'];
-  const color  = colors[idx % colors.length];
-  document.getElementById('crewCardAvatar').style.background = member.emoji ? 'none' : `linear-gradient(135deg,${color})`;
-  document.getElementById('crewCardAvatar').textContent   = member.emoji || (member.name.trim()[0] || '?').toUpperCase();
+  paintCrewAvatar(document.getElementById('crewCardAvatar'), member, idx);
   document.getElementById('crewCardName').textContent     = (member.isSelf ? '⭐ ' : '')+member.name;
   document.getElementById('crewCardNickname').textContent = member.nickname || '';
   const codenameEl = document.getElementById('crewCardCodename');
@@ -6019,6 +6205,7 @@ async function exportFullBackup(encrypted=false) {
         'Open The Lake and go to Settings > Backup & Data > Restore Lake backup.',
         'Choose the entire backup ZIP. If you already extracted it, choose lake-backup.json.',
         'Restore merges missing Tides, memory and portable profile context. Matching Tide IDs keep the version on this device.',
+        'An uploaded profile photo fills in a missing photo. Your sign-in stays the same.',
         'my-profile.lake is a standalone copy of the portable profile for profile-only transfer.',
         '',
         'PDFs in transcripts/ are for reading or attaching to a chat with Drop a Chat-Log.',
@@ -6066,6 +6253,33 @@ async function protectLakeStorage(){
     const persisted=await navigator.storage?.persist?.();
     showToast(persisted?'Browser storage protection enabled. Keep an off-device backup too.':'Browser storage protection is unavailable or was declined. Export a backup.');
   }catch{showToast('Browser storage protection could not be enabled.');}
+}
+
+function canDisplayBackupProfilePhoto(value) {
+  if (!LakeFullBackup.isProfileImageDataURL(value)) return Promise.resolve(false);
+  return new Promise(resolve => {
+    const image = new Image();
+    image.onload = () => resolve(image.naturalWidth > 0 && image.naturalHeight > 0);
+    image.onerror = () => resolve(false);
+    image.src = value;
+  });
+}
+
+async function restoreBackupProfilePhoto(picture, sessionsKey) {
+  if (!LakeFullBackup.isProfileImageDataURL(picture)) return '';
+  const key = storageKey('profilePic');
+  const existing = localStorage.getItem(key);
+  if (await canDisplayBackupProfilePhoto(existing) || !await canDisplayBackupProfilePhoto(picture)) return '';
+  if (sessionsKey !== storageKey('sessions') || localStorage.getItem(key) !== existing) return '';
+  try {
+    localStorage.setItem(key, picture);
+  } catch {
+    return ' The profile photo could not be saved on this device.';
+  }
+  currentProfilePic = picture;
+  updateAllProfilePics(picture);
+  document.dispatchEvent(new Event('lake-data-saved'));
+  return ' Profile photo restored.';
 }
 
 async function restoreLakeBackup(file,preparedBackup){
@@ -6129,8 +6343,10 @@ async function restoreLakeBackup(file,preparedBackup){
     restoreSpeechRate();
     renderCrew();
     renderTides();
+    const profilePhotoStatus=await restoreBackupProfilePhoto(data.profile?.picture,key);
+    if(key!==storageKey('sessions'))return;
     status.textContent='Backup merged. '+result.added+' Tides added. '+result.kept+' existing Tides kept.'+
-      (data.portable_profile?' '+result.profiles+' portable profile records added.':'');
+      (data.portable_profile?' '+result.profiles+' portable profile records added.':'')+profilePhotoStatus;
     showToast(status.textContent);
   }catch(error){
     status.textContent='Backup restore failed. '+(error instanceof SyntaxError?'Choose the original Lake backup ZIP or its lake-backup.json.':error.message);

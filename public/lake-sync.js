@@ -42,6 +42,7 @@
     let enabled = false;
     let paused = false;
     let lastSync;
+    let activationFailure;
     const choices = new Map();
     let conflicts = [];
     const transfers = new Map();
@@ -53,14 +54,29 @@
         ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
         signal: AbortSignal.timeout(30000)
       });
-      const result = await response.json();
       if (!response.ok) {
-        const error = new Error(result.error || 'Lake sync is temporarily unavailable.');
+        const result = await response.json().catch(() => null);
+        const error = new Error(result?.error || 'Lake sync is temporarily unavailable.');
         error.status = response.status;
         throw error;
       }
-      return result;
+      return response.json();
     };
+
+    async function writeParts(parts) {
+      const body = { parts };
+      try {
+        await request('/parts', body);
+      } catch (error) {
+        const retryable = [502, 503, 504].includes(error.status) ||
+          ['TypeError', 'AbortError', 'TimeoutError'].includes(error.name);
+        if (!retryable) throw error;
+        // Part writes are idempotent when the same IDs and bytes are reused.
+        await new Promise(resolve => setTimeout(resolve, 400));
+        if (paused || !canSync()) throw error;
+        await request('/parts', body);
+      }
+    }
 
     async function upload(id, entry) {
       let part = transfers.get(id);
@@ -75,7 +91,7 @@
           const offset = (i + j) * partSize;
           return { id: partId, data: encode(bytes.subarray(offset, offset + partSize)) };
         });
-        await request('/parts', { parts });
+        await writeParts(parts);
         part.sent = i + parts.length;
       }
       return { hash: entry.hash, parts: part.parts };
@@ -93,13 +109,15 @@
     }
 
     function status(message) {
-      report({ ready, enabled, paused, busy, message, conflicts, choices, lastSync });
+      const failure = !busy && !enabled && !paused ? activationFailure : undefined;
+      report({ ready, enabled, paused, busy, message: message || failure, conflicts, choices, lastSync });
     }
 
     async function reconcile(activate) {
       const remote = await request();
       ready = true;
       enabled = remote.version !== null;
+      if (enabled) activationFailure = undefined;
       if (paused) return;
       if (!activate && !enabled) { prepare(); return; }
       const items = await capture();
@@ -122,9 +140,16 @@
       }
       if (paused || !canSync()) return;
       if (publish) {
-        try { await request('', { version: remote.version, entries: next }); }
-        finally { transfers.clear(); }
+        try {
+          await request('', { version: remote.version, entries: next });
+        } catch (error) {
+          // A conflict or rate limit rejected the manifest before publishing it. Keep its staged parts.
+          if (![409, 429].includes(error.status)) transfers.clear();
+          throw error;
+        }
+        transfers.clear();
         enabled = true;
+        activationFailure = undefined;
       }
       if (edits.size) await apply(edits);
       const synced = Object.fromEntries(Object.entries(next).map(([id, ref]) => [id, ref?.hash ?? null]));
@@ -151,6 +176,11 @@
       } catch (error) {
         ready = true;
         message = error.status === 409 ? 'Your Lake changed during sync. Changes will retry automatically.' : error.message;
+        if (activate && !enabled) {
+          if (error.status === 409) message = 'Your Lake changed during setup. Choose Turn on account sync to try again.';
+          if (error.status === 429) message = 'Account sync is temporarily limited. Try turning it on again after the limit resets.';
+          activationFailure = message;
+        }
       } finally {
         busy = false;
         status(message);

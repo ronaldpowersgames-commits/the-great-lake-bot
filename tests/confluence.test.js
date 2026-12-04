@@ -6,7 +6,7 @@ const { createConfluenceRouter } = require('../routes/confluence');
 const emailRoutes = require('../routes/email');
 const { createVault } = require('../confluence/vault');
 const { parseExport } = require('../public/whatsapp-export');
-const { plan } = require('../public/lake-sync');
+const { create: createSync, plan } = require('../public/lake-sync');
 
 const owner = '3a0bf2df-300a-4444-8bac-b4d0197ec641';
 const other = 'e2fac2df-300a-4444-8bac-b4d0197ec642';
@@ -32,6 +32,8 @@ function fakeServices() {
   const rows = [];
   const calls = [];
   const options = { expire: false, revoked: false, refreshFails: false };
+  const passkeyChallenges = new Map();
+  let passkeySequence = 0;
   const fetchImpl = async (input, init = {}) => {
     const url = new URL(input);
     const method = init.method || 'GET';
@@ -63,6 +65,32 @@ function fakeServices() {
       return id ? json({ id, email: id === owner ? 'verified@example.com' : 'other@example.com', email_confirmed_at: instant }) : json({}, 401);
     }
     if (url.pathname === '/auth/v1/otp') return json({});
+    const passkey = url.pathname.match(/^\/auth\/v1\/passkeys\/(registration|authentication)\/(options|verify)$/);
+    if (passkey) {
+      const [, kind, phase] = passkey;
+      const registering = kind === 'registration';
+      assert.equal(bearer, registering ? 'Bearer lake-first' : undefined);
+      const body = JSON.parse(init.body);
+      if (options.passkeyDisabled) return json({ error_code:'passkey_disabled' }, 400);
+      if (phase === 'options') {
+        assert.deepEqual(body, {});
+        const challengeId = 'b0000000-1234-4000-8000-' + String(++passkeySequence).padStart(12, '0');
+        passkeyChallenges.set(challengeId, kind);
+        const rpId = options.passkeyRpId || '127.0.0.1';
+        return json({
+          challenge_id:challengeId, expires_at:Math.floor(Date.now() / 1000) + 120,
+          options:registering ? { challenge:'test-challenge', rp:{ id:rpId }, user:{ id:'test-user-id' } }
+            : { challenge:'test-challenge', rpId }
+        });
+      }
+      assert.deepEqual(Object.keys(body).sort(), ['challenge_id','credential']);
+      if (passkeyChallenges.get(body.challenge_id) !== kind) return json({ error_code:'webauthn_challenge_not_found' }, 400);
+      passkeyChallenges.delete(body.challenge_id);
+      if (registering) return json({ id:'registered-passkey', created_at:instant });
+      return json({ access_token:'lake-first', refresh_token:'lake-refresh', user:{
+        id:owner, email:'verified@example.com', email_confirmed_at:options.unverifiedPasskeyUser ? null : instant
+      } });
+    }
     if (url.pathname === '/auth/v1/token' && url.searchParams.get('grant_type') === 'pkce') {
       const body = JSON.parse(init.body);
       return body.auth_code === 'latest' && /^[\w-]{43}$/.test(body.code_verifier)
@@ -198,7 +226,7 @@ async function fixture(t, changes = {}) {
   env.APP_ORIGIN = root;
   const vault = createVault(env, fake.fetchImpl);
   const account = createAccountRouter({ url: env.SUPABASE_URL, key: 'public-key', appOrigin: root,
-    fetchImpl: fake.fetchImpl, syncVault: vault });
+    passkeysEnabled:env.LAKE_PASSKEYS_ENABLED === '1', fetchImpl: fake.fetchImpl, syncVault: vault });
   const runs = [];
   app.use('/account', account);
   app.get('/email/sessions', account.useSession);
@@ -410,6 +438,67 @@ test('launch sign-in uses the shared account session and returns to the staged p
   assert.match(signedOut.headers.get('set-cookie'), /lake-access=;/);
 });
 
+test('passkeys are opt-in and bind enrollment and sign-in to the current browser', async t => {
+  const disabled = await fixture(t);
+  assert.deepEqual((await disabled.api('/account/config')).data, { enabled:true });
+  assert.equal((await disabled.api('/account/passkey/sign-in/options', { body:{}, session:null })).status, 404);
+  const { api, fake } = await fixture(t, { LAKE_PASSKEYS_ENABLED:'1' });
+  const register = '/account/passkey/register';
+  const signIn = '/account/passkey/sign-in';
+  const beginOrVerify = (path, { verb = 'options', body = {}, ...rest } = {}) =>
+    api(path + '/' + verb, { body, ...rest });
+  const challengeCookie = response => response.headers.getSetCookie().find(cookie => cookie.startsWith('lake-passkey-'));
+  const credential = response => ({ type:'public-key', id:'credential', rawId:'credential', response });
+  const registrationCredential = credential({ clientDataJSON:'client', attestationObject:'attestation' });
+  const authenticationCredential = credential({ clientDataJSON:'client', authenticatorData:'auth', signature:'signature' });
+  const verify = (path, start, proof, payload, options = {}) => beginOrVerify(path, {
+    verb:'verify', body:{ challengeId:start.data.challengeId, credential:payload, remember:true },
+    cookies:proof ? proof.split(';')[0] : '', ...options
+  });
+
+  assert.deepEqual((await api('/account/config')).data, { enabled:true, passkeys:true });
+  assert.equal((await beginOrVerify(register, { session:null })).status, 401);
+  assert.equal((await beginOrVerify(signIn, { origin:'https://another.example', session:null })).status, 403);
+  const startRegistration = await beginOrVerify(register);
+  assert.equal(startRegistration.status, 200);
+  assert.deepEqual(Object.keys(startRegistration.data).sort(), ['challengeId','options']);
+  const registrationProof = challengeCookie(startRegistration);
+  assert.match(registrationProof, /^lake-passkey-register=.*/);
+  assert.match(registrationProof, /Max-Age=.*HttpOnly; SameSite=Strict/);
+  assert.equal((await verify(register, startRegistration, registrationProof, registrationCredential, { session:'lake-second' })).status, 401);
+  assert.equal((await verify(register, startRegistration, null, registrationCredential)).status, 400);
+  const registered = await verify(register, startRegistration, registrationProof, registrationCredential);
+  assert.deepEqual(registered.data, { ok:true });
+  assert.match(challengeCookie(registered), /^lake-passkey-register=;/);
+  assert.ok(!registered.headers.getSetCookie().some(cookie => /^lake-access=/.test(cookie)));
+
+  const startSignIn = await beginOrVerify(signIn, { session:null });
+  const signInProof = challengeCookie(startSignIn);
+  assert.match(signInProof, /^lake-passkey-sign-in=.*/);
+  assert.equal((await verify(signIn, startSignIn, registrationProof, authenticationCredential, { session:null })).status, 400);
+  assert.equal((await verify(signIn, startSignIn, signInProof,
+    credential({ clientDataJSON:'x'.repeat(65536), authenticatorData:'auth', signature:'signature' }), { session:null })).status, 400);
+  const signedIn = await verify(signIn, startSignIn, signInProof, authenticationCredential, { session:null });
+  assert.deepEqual(signedIn.data, { ok:true });
+  const access = signedIn.headers.getSetCookie().find(cookie => cookie.startsWith('lake-access='));
+  assert.match(access, /Max-Age=.*HttpOnly; SameSite=Strict/);
+  assert.equal((await api('/account/session', { session:null, cookies:access.split(';')[0] })).data.user.id, owner);
+  assert.match(challengeCookie(signedIn), /^lake-passkey-sign-in=;/);
+  const replay = await verify(signIn, startSignIn, signInProof, authenticationCredential, { session:null });
+  assert.equal(replay.status, 401);
+  assert.ok(!replay.headers.getSetCookie().some(cookie => /^lake-access=/.test(cookie)));
+
+  fake.options.unverifiedPasskeyUser = true;
+  const unverified = await beginOrVerify(signIn, { session:null });
+  const refused = await verify(signIn, unverified, challengeCookie(unverified), authenticationCredential, { session:null });
+  assert.equal(refused.status, 503);
+  assert.ok(!refused.headers.getSetCookie().some(cookie => /^lake-access=/.test(cookie)));
+  fake.options.passkeyRpId = 'another.example';
+  assert.equal((await beginOrVerify(signIn, { session:null })).status, 503);
+  fake.options.passkeyDisabled = true;
+  assert.equal((await beginOrVerify(signIn, { session:null })).status, 503);
+});
+
 test('queued email stays scoped to the verified sender even with similar addresses', async t => {
   const { api } = await fixture(t);
   await api('/email/inbound', { body: { from: 'Ron <VERIFIED@example.com>', subject: 'Mine' } });
@@ -461,6 +550,90 @@ test('sync plans first-time merges, edits, deletions and simultaneous changes wi
   assert.equal(new Map(plan(local, remote, base, choices).decisions).get('collision'), 'remote');
   local.set('collision', { hash: 'changed again' });
   assert.equal(plan(local, remote, base, choices).conflicts[0].id, 'collision');
+});
+
+test('first sync retries transient part writes once and keeps the error visible after a passive check', async t => {
+  const partBodies = [];
+  let manifestWrites = 0;
+  let state;
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    assert.equal(options.headers['X-Lake-Account'], owner);
+    if (!options.method) return json({ version: null, entries: {} });
+    if (path === '/account/sync/parts') {
+      partBodies.push(options.body);
+      if (partBodies.length === 1) throw new TypeError('Connection reset');
+      if (partBodies.length === 2) return new Response('Maintenance', { status: 503 });
+      if (partBodies.length === 3) return new Response('Gateway timeout', { status: 504 });
+      return json({ ok: true });
+    }
+    manifestWrites++;
+    return json({ version: 'saved' });
+  });
+  const controller = createSync({
+    owner, capture: () => new Map([['tide:example', 'Saved transcript']]), apply() {},
+    getBase() {}, saveBase() {}, canSync: () => true,
+    report(value) { state = value; }, prepare() {}
+  });
+  await controller.sync();
+  assert.equal(state.enabled, false);
+  assert.equal(state.message, undefined);
+  assert.equal(partBodies.length, 0);
+
+  await controller.sync(true);
+  assert.equal(partBodies.length, 2);
+  assert.equal(partBodies[0], partBodies[1]);
+  assert.equal(manifestWrites, 0);
+  assert.equal(state.enabled, false);
+  assert.equal(state.message, 'Lake sync is temporarily unavailable.');
+  await controller.sync();
+  assert.equal(partBodies.length, 2);
+  assert.equal(state.message, 'Lake sync is temporarily unavailable.');
+
+  await controller.sync(true);
+  assert.equal(partBodies.length, 4);
+  assert.ok(partBodies.every(body => body === partBodies[0]));
+  assert.equal(manifestWrites, 1);
+  assert.equal(state.enabled, true);
+  assert.equal(state.message, undefined);
+});
+
+test('first sync never retries a rejected manifest blindly or activates from a fresh controller', async t => {
+  let partWrites = 0;
+  const manifests = [];
+  let state;
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    if (!options.method) return json({ version: null, entries: {} });
+    assert.equal(options.headers['X-Lake-Account'], owner);
+    if (path === '/account/sync/parts') {
+      partWrites++;
+      return json({ ok: true });
+    }
+    manifests.push(JSON.parse(options.body));
+    return manifests.length === 1 ? json({ error: 'Rate limited' }, 429) : json({ version: 'saved' });
+  });
+  const options = {
+    owner, capture: () => new Map([['tide:example', 'Saved transcript']]), apply() {},
+    getBase() {}, saveBase() {}, canSync: () => true,
+    report(value) { state = value; }, prepare() {}
+  };
+  const controller = createSync(options);
+  await controller.sync(true);
+  assert.equal(manifests.length, 1);
+  assert.equal(state.enabled, false);
+  assert.match(state.message, /temporarily limited/);
+
+  for (const freshOwner of [owner, other]) {
+    await createSync({ ...options, owner: freshOwner }).sync();
+    assert.equal(state.enabled, false);
+    assert.equal(state.message, undefined);
+    assert.equal(manifests.length, 1);
+    assert.equal(partWrites, 1);
+  }
+
+  await controller.sync(true);
+  assert.equal(state.enabled, true);
+  assert.equal(partWrites, 1);
+  assert.deepEqual(manifests[0], manifests[1]);
 });
 
 test('Meta connects Instagram Professional and one authorized Facebook Page with explicit inbox scopes', async t => {

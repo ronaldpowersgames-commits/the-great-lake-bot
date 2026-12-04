@@ -4,6 +4,12 @@ Open **Depths → Settings → Connection Hub** in The Great Lake. Existing Wave
 
 The launch screen and Connection Hub use the same verified email session. Follow the sign-in link in the browser profile where you requested it. A verified email opens existing Lake data stored under that address on this device. Guest access and existing local profiles can still be used on this device. Queued inbound email is available only to the verified Lake account matching the sender address.
 
+### Passkey sign-in
+
+Enable **Authentication → Passkeys** in the Lake project’s Supabase dashboard. Enter **The Great Lake** as the relying-party display name, the hostname from `APP_ORIGIN` as the relying-party ID, and `APP_ORIGIN` itself as an allowed origin. For the Render URL, the ID is `the-great-lake-bot.onrender.com` and the origin is `https://the-great-lake-bot.onrender.com`. Set `LAKE_PASSKEYS_ENABLED=1` on the Lake server after the provider is configured. Choose the intended permanent hostname before enrolling users because a passkey is tied to its relying party. [Supabase passkey setup](https://supabase.com/docs/guides/auth/passkeys)
+
+Sign in with email once and choose **Settings → Passkeys → Add a passkey**. On the next visit, select **Sign in with a passkey**. The device handles face unlock, fingerprint, PIN, or security key prompts. Email links remain available for recovery and browsers without WebAuthn support.
+
 ### Account sync
 
 In **Depths → Backup & Data**, choose **Turn on account sync** once. Verified sign-ins on other devices automatically load that account’s Tides, saved attachments, folders, Crew, Captain’s Profile and supported preferences. The app checks at launch, while open, when revisiting the tab, and after local saves. The device keeps its copy while offline. Use **Sync now** to check immediately or pause this device without removing its files or stopping other devices. For an item edited in two places, choose the version to keep in the sync panel. Other items can continue to sync while you decide.

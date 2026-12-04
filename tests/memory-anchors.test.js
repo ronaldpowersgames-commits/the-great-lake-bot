@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const memory = require('../public/memory-anchors');
+const { isCrewPicture, mergeCrew } = require('../public/organization');
 const { encrypt, decrypt } = require('../public/full-backup');
 
 function fixture(data = {}) {
@@ -14,10 +15,13 @@ function fixture(data = {}) {
 
 const note = { key: 'meetings', value: 'I prepare an agenda.', evidence: 'I prepare an agenda.', classification: 'user reported' };
 const person = { name: 'Sam Park', nickname: 'Skipper', relationship: 'Teammate', observations: [{ evidence: 'Sam joined our project.' }] };
+const localPhoto = 'data:image/jpeg;base64,/9j/2Q==';
 
 test('unified Crew restore consolidates evidenced IDs while keeping local edits and other same-name people', () => {
-  const target = { id:'desktop', name:'Alex Lee', context:'A newer desktop note.', isSelf:true };
-  const duplicate = { id:'phone', name:'Alex Lee', context:'A phone note.', isSelf:true, observations:[{ evidence:'From the phone.' }] };
+  const importedPhoto = 'data:image/jpeg;base64,/9j/4AAQ';
+  const target = { id:'desktop', name:'Alex Lee', context:'A newer desktop note.', isSelf:true, picture:localPhoto };
+  const duplicate = { id:'phone', name:'Alex Lee', context:'A phone note.', isSelf:true, observations:[{ evidence:'From the phone.' }],
+    picture:importedPhoto, emoji:'🌊' };
   const unrelated = { id:'unrelated', name:'Alex Lee', relationship:'A different person.' };
   const envelope = records => ({ version:1, records, savedAt:'', deleted:[] });
   const backup = { ...envelope([{...target, context:'Old desktop note.', revisions:[duplicate]}]),
@@ -26,8 +30,25 @@ test('unified Crew restore consolidates evidenced IDs while keeping local edits 
   assert.deepEqual(merged.records.map(record=>record.id),['desktop','unrelated']);
   assert.equal(merged.records[0].context,'A newer desktop note.\n\nA phone note.');
   assert.deepEqual(merged.records[0].observations,duplicate.observations);
-  assert(merged.records[0].revisions.some(record=>record.id==='phone'));
+  assert.equal(merged.records[0].picture,localPhoto);
+  assert.equal(merged.records[0].emoji,'');
+  assert(merged.records[0].revisions.some(record=>record.id==='phone' && record.picture===importedPhoto));
   assert.deepEqual(memory.merge('crew',{...envelope(merged.records),deleted:merged.deleted},backup),merged);
+
+  const local = { id:target.id, name:target.name };
+  const adopted = memory.merge('crew',envelope([local,duplicate]),backup);
+  assert.equal(adopted.records[0].picture,importedPhoto);
+  assert.equal(adopted.records[0].emoji,duplicate.emoji);
+  const selected = memory.merge('crew',envelope([{...local,emoji:'🧭'},duplicate]),backup);
+  assert.equal(selected.records[0].emoji,'🧭');
+  assert.equal(selected.records[0].picture,undefined);
+  assert.equal(mergeCrew(local,{...duplicate,emoji:''}).picture,importedPhoto);
+  assert.equal(mergeCrew({...local,emoji:'🧭'},duplicate).picture,undefined);
+  assert.equal(isCrewPicture(localPhoto),true);
+  assert.equal(isCrewPicture('data:image/png;base64,/9j/2Q=='),false);
+  assert.equal(isCrewPicture('data:image/jpeg;base64,/9j/2Q='),false);
+  assert.equal(isCrewPicture('data:image/jpeg;base64,/9j/=Q=='),false);
+  assert.equal(isCrewPicture('data:image/jpeg;base64,'+'AAAA'.repeat(25600)),false);
 
   const placeholder = { id:'stub', name:'Alex Lee', isSelf:true };
   const restored = memory.merge('crew',envelope([placeholder]),backup);
@@ -92,7 +113,7 @@ test('conflicting evidence is retained separately until reviewed and deletion su
 test('encrypted memory export and restore retain provenance, identities and separate same-name people', async () => {
   const original = fixture().open();
   original.update('captain', current => memory.captainUpdate(current, [note], source));
-  original.update('crew', current => memory.crewUpdate(current, [person, { ...person, relationship: 'Neighbor' }]));
+  original.update('crew', current => memory.crewUpdate(current, [{ ...person, picture: localPhoto }, { ...person, relationship: 'Neighbor' }]));
   const anchors = Object.fromEntries(['captain', 'crew'].map(kind => [kind, original.read(kind)]));
   const backup = await encrypt({ format_version: 'lake-memory/1', anchors }, 'local-test-password');
   const restored = await decrypt(backup, 'local-test-password');

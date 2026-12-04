@@ -42,6 +42,13 @@
     }
     return names.join(' / ');
   }
+  function isCrewPicture(value) {
+    const prefix='data:image/jpeg;base64,';
+    if(typeof value!=='string' || value.length>100*1024 || !value.startsWith(prefix))return false;
+    const payload=value.slice(prefix.length);
+    return payload.length>0 && payload.length%4===0 &&
+      /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(payload);
+  }
   function mergeCrew(target,source) {
     const normalize=value=>String(value||'').normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().trim();
     const aliases=[];const seen=new Set([normalize(target.name)]);
@@ -54,7 +61,11 @@
       if(!keys.has(key)){keys.add(key);observations.push(observation);}
     }
     const note=[source.role ? `Role recorded for ${source.name}: ${source.role}` : '',source.context].filter(Boolean).join('\n');
-    return {...target,isSelf:target.isSelf===true || source.isSelf===true,role:target.role || source.role || '',
+    const {picture:targetPicture,...targetProfile}=target;
+    let picture=isCrewPicture(targetPicture)?targetPicture:'';
+    if(!picture && !target.emoji && isCrewPicture(source.picture))picture=source.picture;
+    return {...targetProfile,...(picture?{picture}:{}),
+      isSelf:target.isSelf===true || source.isSelf===true,role:target.role || source.role || '',
       organization:target.organization || source.organization || '',relationship:target.relationship || source.relationship || '',
       communicationStyle:target.communicationStyle || source.communicationStyle || '',nickname:aliases.join(', '),observations,
       context:[target.context,note?`Linked from ${source.name}:\n${note}`:''].filter(Boolean).join('\n\n'),
@@ -62,14 +73,16 @@
   }
   function consolidateCrew(target,source) {
     const merged=mergeCrew(target,source);
-    const {revisions,mergedFrom,...prior}=source;
-    const versions=[...(target.revisions||[]),...(revisions||[]),prior];
-    return {...source,...merged,
-      codename:target.codename || source.codename || '',emoji:target.emoji || source.emoji || '',
+    const {revisions,mergedFrom,picture,...prior}=source;
+    const sourceVersion=isCrewPicture(picture)?{...prior,picture}:prior;
+    const versions=[...(target.revisions||[]),...(revisions||[]),sourceVersion];
+    const keepTargetPhoto=merged.picture && merged.picture===target.picture;
+    return {...prior,...merged,
+      codename:target.codename || source.codename || '',emoji:target.emoji || (keepTargetPhoto?'':source.emoji || ''),
       context:[...new Set([target.context,source.context].filter(Boolean))].join('\n\n'),
       revisions:[...new Map(versions.map(version=>[JSON.stringify(version),version])).values()]};
   }
-  const api={messageTitle,transcriptTitle,titleFor,canParent,cleanFolders,folderPath,mergeCrew,consolidateCrew};
+  const api={messageTitle,transcriptTitle,titleFor,canParent,cleanFolders,folderPath,isCrewPicture,mergeCrew,consolidateCrew};
   if(typeof module!=='undefined' && module.exports)module.exports=api;
   else root.LakeOrganization=api;
 })(typeof window==='undefined'?globalThis:window);

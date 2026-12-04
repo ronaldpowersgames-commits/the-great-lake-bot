@@ -72,15 +72,29 @@ const JSZip = require('jszip');
       if (!localStorage.getItem('lakeUser')) localStorage.setItem('lakeUser', JSON.stringify({
         name: 'Test owner', email: 'verified@example.com', responseLanguage: 'auto'
       }));
+      document.addEventListener('lake-data-saved', () => {
+        const picture = localStorage.getItem('lake_verified@example.com_profilePic');
+        if (picture) window.savedProfilePhoto = picture;
+      });
     });
     const fixtureText = 'Private staged Tide history';
+    const [backupPhoto, alternatePhoto] = await page.evaluate(() => ['red','blue'].map(color => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 2;
+      const brush = canvas.getContext('2d');
+      brush.fillStyle = color;
+      brush.fillRect(0, 0, 2, 2);
+      return canvas.toDataURL();
+    }));
+    const fullBackup = (id, content, picture) => ({ format_version:'lake-full-backup/1', data:{
+      conversations:[{ id, name:'Backup test Tide', history:[{ role:'user', content }] }],
+      ...(picture === undefined ? {} : { profile:{ name:'Backup owner', email:'source@example.test', picture } })
+    } });
     const zip = new JSZip();
-    zip.file('lake-backup.json', JSON.stringify({ format_version: 'lake-full-backup/1', data: {
-      conversations: [{ id: 'hub_import', name: 'Hub import', history: [{ role: 'user', content: fixtureText }] }]
-    } }));
+    zip.file('lake-backup.json', JSON.stringify(fullBackup('hub_import', fixtureText, backupPhoto)));
     const uploadBodies = [];
     page.on('request', request => uploadBodies.push(request.postData() || ''));
-    page.on('dialog', dialog => {
+    page.once('dialog', dialog => {
       assert.match(dialog.message(), /fixture\.zip.*Test owner/);
       return dialog.accept();
     });
@@ -91,16 +105,76 @@ const JSZip = require('jszip');
     await page.locator('#backupRestoreStatus').getByText('Backup merged. 1 Tides added.', { exact: false }).waitFor();
     assert.equal(await page.evaluate(() => allSessions.find(tide => tide.id === 'hub_import')?.history[0].content), fixtureText);
     assert.ok(uploadBodies.every(body => !body.includes(fixtureText)));
+    const profileState = () => page.evaluate(() => ({
+      email:currentUser.email, name:currentUser.name, picture:localStorage.getItem(storageKey('profilePic')),
+      emoji:localStorage.getItem(storageKey('avatarChoice')), savedPhoto:window.savedProfilePhoto
+    }));
+    assert.deepEqual(await profileState(), {
+      email:'verified@example.com', name:'Test owner', picture:backupPhoto, emoji:null, savedPhoto:backupPhoto
+    });
+    assert.equal(await page.locator('#dockUserAvatar img').getAttribute('src'), backupPhoto);
+
+    const restoreJSON = (backup, quotaFailure=false) => page.evaluate(async ({ backup, quotaFailure }) => {
+      const put = Storage.prototype.setItem;
+      const profilePicKey = storageKey('profilePic');
+      if (quotaFailure) Storage.prototype.setItem = function (key, value) {
+        if (key === profilePicKey) throw new DOMException('Quota exhausted', 'QuotaExceededError');
+        return put.call(this, key, value);
+      };
+      try {
+        await restoreLakeBackup(new File([JSON.stringify(backup)], 'lake-backup.json'));
+        return document.getElementById('backupRestoreStatus').textContent;
+      } finally {
+        Storage.prototype.setItem = put;
+      }
+    }, { backup, quotaFailure });
+    assert.match(await restoreJSON(fullBackup('already_has_photo', 'Keep both Tides', alternatePhoto)), /1 Tides added/);
+    assert.match(await restoreJSON(fullBackup('legacy_no_photo', 'Legacy backup without a photo')), /1 Tides added/);
+    assert.equal((await profileState()).picture, backupPhoto);
+
+    const clearPhoto = () => page.evaluate(() => {
+      localStorage.removeItem(storageKey('profilePic'));
+      currentProfilePic = null;
+      updateAllProfilePics(null);
+    });
+    await clearPhoto();
+    const damagedPhoto = 'data:image/png;base64,bm90IGFuIGltYWdl';
+    const malformed = fullBackup('bad_photo', 'Merge even when the image is damaged', damagedPhoto);
+    assert.match(await restoreJSON(malformed), /Backup merged. 1 Tides added/);
+    assert.equal((await profileState()).picture, null);
+    assert.match(await restoreJSON(fullBackup('quota_photo', 'Merge even when photo cannot be saved', backupPhoto), true),
+      /Backup merged. 1 Tides added.*profile photo could not be saved/);
+    assert.equal((await profileState()).picture, null);
+
+    const password = 'backup regression password';
+    const encrypted = await page.evaluate(async ({ backup, password, damagedPhoto }) => {
+      localStorage.setItem(storageKey('profilePic'), damagedPhoto);
+      localStorage.setItem(storageKey('avatarChoice'), '🌊');
+      return LakeFullBackup.encrypt(backup, password);
+    }, { backup:fullBackup('encrypted_photo', 'Keep the chosen emoji', alternatePhoto), password, damagedPhoto });
+    page.once('dialog', dialog => {
+      assert.match(dialog.message(), /Enter your backup password/);
+      return dialog.accept(password);
+    });
+    assert.match(await restoreJSON(encrypted), /Backup merged. 1 Tides added.*Profile photo restored/);
+    assert.deepEqual(await profileState(), {
+      email:'verified@example.com', name:'Test owner', picture:alternatePhoto, emoji:'🌊', savedPhoto:alternatePhoto
+    });
+    assert.equal(await page.locator('#dockUserAvatar').textContent(), '🌊');
     console.log('Connection Hub passed desktop, mobile, and browser-local package import checks.');
 
     const context = await browser.newContext();
     const user = { id: 'launch-account', name: 'Verified name', email: 'captain@example.com' };
     let signedIn = false;
     let linkRequested = false;
+    let rateLimited = true;
     await context.route('**/account/config', route => route.fulfill({ json: { enabled: true } }));
     await context.route('**/account/session', route => route.fulfill({ json: { user: signedIn ? user : null } }));
     await context.route('**/account/link', route => {
       assert.deepEqual(route.request().postDataJSON(), { email: user.email, remember: true, surface: 'launch' });
+      if (rateLimited) return route.fulfill({ status:429, json:{
+        error:'Too many sign-in emails were requested. Wait before requesting one fresh link.'
+      } });
       linkRequested = true;
       return route.fulfill({ json: { ok: true } });
     });
@@ -121,10 +195,14 @@ const JSZip = require('jszip');
     });
     const launchReload = await launch.reload();
     assert.ok(launchReload.ok(), 'Launch returned HTTP ' + launchReload.status());
+    await launch.getByRole('status').filter({ hasText:/one-time sign-in link.*this device.*same browser profile/ }).waitFor();
     await launch.getByLabel('Email address').fill(user.email);
     await launch.getByLabel('Stay signed in on this device').check();
     await launch.getByRole('button', { name: 'Send sign-in link' }).click();
-    await launch.getByRole('status').filter({ hasText: 'Open the newest Lake sign-in link' }).waitFor();
+    await launch.getByRole('status').filter({ hasText:/Too many sign-in emails.*Wait before requesting one fresh link/ }).waitFor();
+    rateLimited = false;
+    await launch.getByRole('button', { name: 'Send sign-in link' }).click();
+    await launch.getByRole('status').filter({ hasText:/newest Lake sign-in link.*this device.*browser profile.*paste it into this browser’s address bar/ }).waitFor();
     assert.equal(linkRequested, true);
     assert.equal(await launch.locator('#loginScreen').isVisible(), true);
     signedIn = true;
@@ -148,6 +226,14 @@ const JSZip = require('jszip');
     await launch.getByRole('button', { name: 'Sign out of The Lake', exact: true }).click();
     await hub.getByRole('button', { name: 'Send sign-in link' }).waitFor();
     await launch.getByRole('button', { name: 'Send sign-in link' }).waitFor();
+    await hub.getByText(/one-time sign-in link.*this device.*same browser profile/).waitFor();
+    await hub.route('**/account/link', route => {
+      assert.deepEqual(route.request().postDataJSON(), { email:user.email, remember:false });
+      return route.fulfill({ json:{ ok:true } });
+    });
+    await hub.getByLabel('Email address').fill(user.email);
+    await hub.getByRole('button', { name:'Send sign-in link' }).click();
+    await hub.locator('#notice').getByText(/newest Lake sign-in link.*paste it into this browser’s address bar/).waitFor();
     assert.deepEqual(errors, []);
     await context.close();
     console.log('Launch sign-in, saved profile, and sign-out from both entry points passed.');
