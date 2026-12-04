@@ -2,8 +2,13 @@
   const mimeTypes = {
     txt: 'text/plain;charset=utf-8',
     md: 'text/markdown;charset=utf-8',
+    csv: 'text/csv;charset=utf-8',
+    tsv: 'text/tab-separated-values;charset=utf-8',
+    json: 'application/json;charset=utf-8',
     html: 'text/html;charset=utf-8',
-    pdf: 'application/pdf'
+    pdf: 'application/pdf',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
   };
   const partialNotice = 'Partial reply — generation stopped before this reply was complete.';
   let pdfScripts;
@@ -61,6 +66,137 @@
       (markdown ? '## ' : '') + senderLabel(message) + '\n\n' + markedText(message)
     );
     return [(markdown ? '# ' : '') + title, ...sections].join('\n\n') + '\n';
+  }
+
+  function markdownTableRow(line) {
+    if (!line || /^(?: {4}|\t)/.test(line)) return null;
+    const input = line.trim();
+    const cells = [];
+    let field = '';
+    let trailingPipe = false;
+    for (let index = 0; index < input.length; index++) {
+      const char = input[index];
+      trailingPipe = char === '|';
+      if (char === '\\' && ['|', '\\'].includes(input[index + 1])) {
+        field += input[++index];
+      } else if (trailingPipe) {
+        cells.push(field.trim());
+        field = '';
+      } else {
+        field += char;
+      }
+    }
+    if (!cells.length) return null;
+    if (input.startsWith('|')) cells.shift();
+    if (!trailingPipe) cells.push(field.trim());
+    return cells.length ? cells : null;
+  }
+
+  function fencedTableRows(lines, delimiter) {
+    if (!lines.length) return null;
+    const input = lines.join('\n') + '\n';
+    const token = delimiter === '\t'
+      ? /("(?:[^"]|"")*"|[^"\t\n]*)(\t|\n)/gy
+      : /("(?:[^"]|"")*"|[^",\n]*)(,|\n)/gy;
+    const rows = [];
+    let row = [];
+    while (token.lastIndex < input.length) {
+      const match = token.exec(input);
+      if (!match) return null;
+      const [, value, separator] = match;
+      row.push(value.startsWith('"') ? value.slice(1, -1).replace(/""/g, '"') : value);
+      if (separator === '\n') {
+        if (rows.length && row.length !== rows[0].length) return null;
+        rows.push(row);
+        row = [];
+      }
+    }
+    return rows;
+  }
+
+  function singleTableRows(text) {
+    const fencedTables = [];
+    let fence = null;
+    const markdownRows = text.split(/\r\n|\r|\n/).map(line => {
+      const marker = line.match(/^ {0,3}(\x60{3,}|~{3,})(.*)$/);
+      if (fence) {
+        if (marker && marker[1][0] === fence.marker[0] &&
+            marker[1].length >= fence.marker.length && !marker[2].trim()) {
+          if (fence.delimiter) fencedTables.push(fence);
+          fence = null;
+        } else if (fence.delimiter) {
+          fence.lines.push(line);
+        }
+        return null;
+      }
+      if (!marker) return markdownTableRow(line);
+      const [language] = marker[2].trim().toLowerCase().split(/\s+/, 1);
+      const delimiter = ['csv', 'text/csv'].includes(language) ? ',' : language === 'tsv' ? '\t' : '';
+      fence = { marker:marker[1], delimiter, lines:[] };
+      return null;
+    });
+    if (fence?.delimiter) return null;
+
+    const tableStarts = [];
+    for (let index = 1; index < markdownRows.length; index++) {
+      const header = markdownRows[index - 1];
+      const divider = markdownRows[index];
+      if (header && divider && divider.every(cell => /^:?-{3,}:?$/.test(cell))) {
+        if (header.length !== divider.length) return null;
+        tableStarts.push(index);
+      }
+    }
+    if (tableStarts.length + fencedTables.length !== 1) return null;
+    if (fencedTables.length) {
+      const { lines, delimiter } = fencedTables[0];
+      return fencedTableRows(lines, delimiter);
+    }
+
+    const [dividerIndex] = tableStarts;
+    const header = markdownRows[dividerIndex - 1];
+    const rows = [header];
+    for (let index = dividerIndex + 1; markdownRows[index]; index++) {
+      const row = markdownRows[index];
+      if (row.length !== header.length) return null;
+      rows.push(row);
+    }
+    return rows;
+  }
+
+  function spreadsheetData({ title, scope, messages }) {
+    const [first] = messages;
+    if (scope !== 'tide' && messages.length === 1 && !first.replyIncomplete) {
+      const table = singleTableRows(first.text);
+      if (table) return { rows:table, transcript:false };
+    }
+    const header = ['Title', 'Scope', 'Sender', 'Role', 'Time', 'Reply incomplete', 'Text'];
+    const rows = messages.map(message => [
+      title, scope, message.sender || '', message.role || '', message.time || '',
+      message.replyIncomplete === true, message.text
+    ].map(value => String(value ?? '')));
+    return { rows:[header, ...rows], transcript:true };
+  }
+
+  function delimitedRows(rows, delimiter) {
+    const signedNumber = /^[+-](?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?%?$/i;
+    const cell = value => {
+      const formulaLike = /^[\t\r\n]|^[\s\u200b-\u200d\u2060]*[=+\-@＝＋－＠]/u.test(value);
+      const safe = formulaLike && !signedNumber.test(value.trim()) ? "'" + value : value;
+      return safe.includes(delimiter) || /["\r\n]/.test(safe)
+        ? '"' + safe.replace(/"/g, '""') + '"' : safe;
+    };
+    return '\ufeff' + rows.map(row => row.map(cell).join(delimiter)).join('\r\n') + '\r\n';
+  }
+
+  function jsonDocument({ title, scope, messages }) {
+    return JSON.stringify({
+      title, scope,
+      messages:messages.map(message => ({
+        sender:message.sender || '', role:message.role || '', time:message.time || '',
+        text:message.text, replyIncomplete:message.replyIncomplete === true,
+        ...(typeof message.privateSnapshot === 'boolean' ? { privateSnapshot:message.privateSnapshot } : {})
+      }))
+    }, null, 2) + '\n';
   }
 
   function htmlDocument({ title, messages }, formatted, iconData) {
@@ -126,6 +262,15 @@
     let blob;
     if (type === 'txt' || type === 'md') {
       blob = new Blob([textDocument(data, type)], { type:mimeTypes[type] });
+    } else if (type === 'json') {
+      blob = new Blob([jsonDocument(data)], { type:mimeTypes[type] });
+    } else if (type === 'docx') {
+      blob = await LakeDocumentDocx.build(data);
+    } else if (type === 'csv' || type === 'tsv' || type === 'xlsx') {
+      const { rows, transcript } = spreadsheetData(data);
+      blob = type === 'xlsx'
+        ? await LakeDocumentXlsx.build({ title, rows, transcript })
+        : new Blob([delimitedRows(rows, type === 'csv' ? ',' : '\t')], { type:mimeTypes[type] });
     } else {
       const { transcriptBlocks, inlineRuns } = LakeTranscriptFormat;
       if (type === 'pdf') {

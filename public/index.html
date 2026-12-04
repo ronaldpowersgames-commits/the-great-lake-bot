@@ -2293,6 +2293,12 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
       <button type="button" onclick="saveDocumentFormat('txt')" data-document-format>Plain text (.txt)</button>
       <button type="button" onclick="saveDocumentFormat('md')" data-document-format>Markdown (.md)</button>
       <button type="button" onclick="saveDocumentFormat('html')" data-document-format>HTML</button>
+      <button type="button" onclick="saveDocumentFormat('docx')" data-document-format>Word (.docx)</button>
+      <button type="button" onclick="saveDocumentFormat('xlsx')" data-document-format>Excel (.xlsx)</button>
+      <button type="button" onclick="saveDocumentFormat('csv')" data-document-format>CSV (.csv)</button>
+      <button type="button" onclick="saveDocumentFormat('tsv')" data-document-format>TSV (.tsv)</button>
+      <button type="button" onclick="saveDocumentFormat('json')" data-document-format>JSON (.json)</button>
+      <button type="button" id="documentExportAudio" onclick="openDocumentAudio()">Audio (.mp3)</button>
       <button>Close</button>
     </menu>
   </form>
@@ -2597,6 +2603,8 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
 <script src="/export-names.js"></script>
 <script src="/pdf-export.js"></script>
 <script src="/transcript-format.js"></script>
+<script src="/document-docx.js"></script>
+<script src="/document-xlsx.js"></script>
 <script src="/document-export.js"></script>
 <script src="/post-cards.js"></script>
 <script>
@@ -7917,7 +7925,7 @@ const documentScopeLabels={wave:'Wave','wave-excerpt':'selected text',tide:'Tide
 function documentExportMessage(message){
   const isUser=message.role==='user';
   return {sender:isUser?'You':'The Lake',role:isUser?'user':'lake',time:message.time,text:message.content,
-    replyIncomplete:message.replyIncomplete===true};
+    replyIncomplete:message.replyIncomplete===true,privateSnapshot:!shareableTideMessage(message)};
 }
 
 function documentExportData(scope,messages){
@@ -7934,11 +7942,12 @@ function tideDocumentData({shareable=false}={}){
 }
 
 function waveDocumentData(wave,selection){
+  const source=wave._lakeMessageRef;
   return documentExportData(selection?'wave-excerpt':'wave',[documentExportMessage({
     role:wave.classList.contains('user-wave')?'user':'assistant',
     time:wave.querySelector('.wave-time')?.textContent,
     content:selection || canonicalMessageText(wave),
-    replyIncomplete:wave._lakeMessageRef?.replyIncomplete
+    replyIncomplete:source?.replyIncomplete,snapshot:source?.snapshot,action:source?.action
   })]);
 }
 
@@ -7955,6 +7964,7 @@ function openDocumentExport(data){
   notice.textContent=LakeDocumentExport.partialNotice;
   notice.hidden=!data.messages.some(message=>message.replyIncomplete);
   document.getElementById('documentExportStatus').textContent='';
+  document.getElementById('documentExportAudio').disabled=data.messages.every(message=>message.privateSnapshot);
   documentExportDialog.querySelectorAll('[data-document-format]').forEach(button=>{button.disabled=false;});
   if(!documentExportDialog.open)documentExportDialog.showModal();
 }
@@ -7962,6 +7972,13 @@ function openDocumentExport(data){
 documentExportDialog.addEventListener('close',()=>{
   if(!documentExportDialog.open)activeDocumentExport=null;
 });
+
+function openDocumentAudio(){
+  const data=activeDocumentExport;
+  if(!data)return;
+  const text=data.messages.filter(message=>!message.privateSnapshot).map(message=>readingText(message.text)).filter(Boolean).join('\n\n');
+  window.LakeAudioExport.open({title:data.title,text,speed:speechState.rate,parent:documentExportDialog});
+}
 
 async function saveDocumentFormat(type){
   const data=activeDocumentExport;
