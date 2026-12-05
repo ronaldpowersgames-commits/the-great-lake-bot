@@ -40,7 +40,9 @@ function tideFixture(id, byteLength, { title = `${id} Tide`, message = `Notes fo
 
     let failSecondTide = true;
     let syncRequests = 0;
+    let manifestReads = 0;
     const reads = [];
+    const uploadSizes = [];
     await context.route('**/account/config', route => route.fulfill({ json: { enabled: true } }));
     await context.route('**/account/session', route => route.fulfill({ json: { user } }));
     await context.route('**/account/sync**', route => {
@@ -58,12 +60,18 @@ function tideFixture(id, byteLength, { title = `${id} Tide`, message = `Notes fo
         return route.fulfill({ json: { parts: ids.map(id => allParts.get(id)) } });
       }
       if (path.endsWith('/parts')) {
-        for (const part of request.postDataJSON().parts) allParts.set(part.id, part.data);
+        const { parts } = request.postDataJSON();
+        uploadSizes.push(parts.length);
+        for (const part of parts) allParts.set(part.id, part.data);
         return route.fulfill({ json: { ok: true } });
       }
       if (request.method() === 'POST') {
         Object.assign(manifest, { entries: request.postDataJSON().entries, version: 'fixture-2' });
         return route.fulfill({ json: { version: manifest.version } });
+      }
+      manifestReads++;
+      if (manifestReads === 1) {
+        return route.fulfill({ status: 503, json: { error: 'Fixture interrupted the first manifest read.' } });
       }
       return route.fulfill({ json: manifest });
     });
@@ -74,6 +82,7 @@ function tideFixture(id, byteLength, { title = `${id} Tide`, message = `Notes fo
     assert.ok((await page.goto(root)).ok());
     await page.waitForFunction(() =>
       document.getElementById('accountSyncStatus').textContent === 'Fixture interrupted the second Tide.');
+    assert.equal(manifestReads, 2, 'The first sync should retry one transient manifest failure before reading Tides');
     assert.deepEqual(reads, [firstParts, secondParts, secondParts]);
     const checkpoint = await page.evaluate(async () => {
       const key = storageKey('sessions');
@@ -157,9 +166,11 @@ function tideFixture(id, byteLength, { title = `${id} Tide`, message = `Notes fo
     assert.equal(await page.evaluate(() => chatHistory[0].content), 'Updated on another device');
     assert.deepEqual(manifest.entries[`tide:${second.id}`], accountEntry);
     assert.notEqual(manifest.entries[`tide:${first.id}`].hash, first.hash, 'A one-sided Tide edit should still upload');
+    assert.ok(uploadSizes.every(size => size > 0 && size <= 4), 'Every upload request should contain at most four parts');
+    assert.ok(uploadSizes.filter(size => size === 4).length >= 2, 'The large Tide should upload in at least two full batches');
     assert.ok(manifest.entries['tide:other-tab'], 'A new local Tide should still upload');
     assert.deepEqual(errors, []);
-    console.log('iPhone-sized Chrome verified interrupted sync resume, attachment hydration, safe rename, pause, and automatic account Tide conflict resolution.');
+    console.log('iPhone-sized Chrome verified startup retry, interrupted sync resume, attachment hydration, safe rename, pause, account Tide conflicts, and bounded uploads.');
   } finally {
     await browser.close();
   }

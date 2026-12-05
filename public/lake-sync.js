@@ -1,6 +1,7 @@
 (function (root) {
   const partSize = 256 * 1024;
-  const batchSize = 8;
+  const downloadBatchSize = 8;
+  const uploadBatchSize = 4;
   const encoder = new TextEncoder();
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
@@ -26,7 +27,7 @@
     for (const [id, ref] of downloads) {
       for (const [index, partId] of ref.parts.entries()) {
         batch.push({ id, hash: ref.hash, partId, last: index + 1 === ref.parts.length });
-        if (batch.length === batchSize) {
+        if (batch.length === downloadBatchSize) {
           yield batch;
           batch = [];
         }
@@ -89,14 +90,14 @@
       return response.json();
     };
 
-    async function requestParts(path, body) {
+    async function requestWithRetry(path, body) {
       try {
         return await request(path, body);
       } catch (error) {
         const retryable = [502, 503, 504].includes(error.status) ||
           ['TypeError', 'AbortError', 'TimeoutError'].includes(error.name);
         if (!retryable) throw error;
-        // Reads can repeat the same IDs. Part writes accept a retry with identical data.
+        // Index and part reads are safe to repeat. Part writes accept identical retries.
         await new Promise(resolve => setTimeout(resolve, 400));
         if (paused || !canSync()) throw error;
         return request(path, body);
@@ -122,12 +123,12 @@
       const count = Math.max(1, Math.ceil(bytes.length / partSize));
       if (count > 1024) throw new Error('A Lake item is too large to sync. Keep its local copy or export a package.');
       while (part.parts.length < count) part.parts.push(crypto.randomUUID());
-      for (let i = part.sent || 0; i < count; i += batchSize) {
-        const parts = part.parts.slice(i, i + batchSize).map((partId, j) => {
+      for (let i = part.sent || 0; i < count; i += uploadBatchSize) {
+        const parts = part.parts.slice(i, i + uploadBatchSize).map((partId, j) => {
           const offset = (i + j) * partSize;
           return { id: partId, data: encode(bytes.subarray(offset, offset + partSize)) };
         });
-        await requestParts('/parts', { parts });
+        await requestWithRetry('/parts', { parts });
         part.sent = i + parts.length;
       }
       return { hash: entry.hash, parts: part.parts };
@@ -150,7 +151,7 @@
       let chunks = [];
       for (const batch of batchesForDownload(downloads)) {
         if (paused || !canSync()) return false;
-        const { parts } = await requestParts('/read', { ids: batch.map(({ partId }) => partId) });
+        const { parts } = await requestWithRetry('/read', { ids: batch.map(({ partId }) => partId) });
         if (!Array.isArray(parts) || parts.length !== batch.length || parts.some(value => typeof value !== 'string')) {
           throw new Error('A synced item could not be verified. Your local data was kept.');
         }
@@ -174,7 +175,7 @@
     }
 
     async function reconcile(activate, updatedTides) {
-      const remote = await request();
+      const remote = await requestWithRetry();
       ready = true;
       enabled = remote.version !== null;
       if (enabled) activationFailure = undefined;
