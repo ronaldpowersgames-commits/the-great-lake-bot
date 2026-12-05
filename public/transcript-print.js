@@ -1,4 +1,4 @@
-(function () {
+(async function () {
   const element = id => document.getElementById(id);
   const status = text => { element('export-status').textContent = text; };
   const id = new URLSearchParams(location.search).get('id');
@@ -14,6 +14,8 @@
   const title = data.title || 'Session Transcript';
   const filename = LakeExportNames.sessionTranscript('pdf', data.created, title);
   const { inlineRuns, transcriptBlocks, appendFormatted } = LakeTranscriptFormat;
+  const avatars = data.messages.some(message => LakeTranscriptAvatars.role(message.role))
+    ? await LakeTranscriptAvatars.prepare(data.authorAvatar).catch(() => null) : null;
   const { partialNotice } = LakeDocumentExport;
   const formatted = data.messages.map(message => {
     const blocks = transcriptBlocks(message.text);
@@ -29,8 +31,16 @@
     const article = document.createElement('article');
     article.className = 'msg';
     const sender = document.createElement('div');
-    sender.className = 'sender ' + (message.role === 'user' ? 'user' : 'lake');
-    sender.textContent = [message.sender, message.time].filter(Boolean).join(' · ');
+    const role = LakeTranscriptAvatars.role(message.role);
+    sender.className = 'sender ' + (role || 'lake');
+    if (avatars?.[role]) {
+      const avatar = document.createElement('img');
+      avatar.src = avatars[role];
+      avatar.alt = message.sender || (role === 'user' ? 'You' : 'The Lake');
+      sender.append(avatar, message.time || '');
+    } else {
+      sender.textContent = [message.sender, message.time].filter(Boolean).join(' · ');
+    }
     const text = document.createElement('div');
     text.className = 'text';
     appendFormatted(text, formatted[index]);
@@ -87,7 +97,7 @@
   status('Preparing PDF…');
   setTimeout(() => {
     try {
-      const doc = LakeTranscriptPdf.build({ title, exported:data.exported, messages:data.messages, blocks:formatted, inlineRuns });
+      const doc = LakeTranscriptPdf.build({ title, exported:data.exported, messages:data.messages, blocks:formatted, inlineRuns, avatars });
       const pages = doc.getNumberOfPages();
       const pdf = new File([doc.output('blob')], filename, { type: 'application/pdf' });
       element('meta').textContent += ' · ' + pages + (pages === 1 ? ' page' : ' pages') +

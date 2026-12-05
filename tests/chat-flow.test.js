@@ -611,6 +611,74 @@ test('guided slash shortcuts retain their topic and let the user switch or end m
   assert.equal((await send('Help me finish my story')).get('action'),null);
 });
 
+test('3Q launches from slash and Next Waves, uses the relevant Crew card, and ends on delivery', async () => {
+  const context=browserContext();
+  const input=context.document.getElementById('lakeInput');
+  context.fetch=async (_url,options)=>{
+    context.sent=options.body;
+    const action=context.sent.get('action');
+    const data=action==='3q-turn' ? {reflection:'1. What gives you good chills?\n2. What brings you peace?\n3. What are you curious about lately?',guidedCompleted:'3q'} : {reflection:'Who are you talking to? Are they in your Crew?'};
+    return {ok:true,json:async()=>data};
+  };
+  vm.runInContext(`crewMembers=[
+    {id:'one',name:'Sally Lee',nickname:'Sal',relationship:'Friend',context:'Likes live music'},
+    {id:'two',name:'Jo Chin',context:'Unrelated Crew notes'}
+  ];`,context);
+  assert.equal(context.reservedComposerCommand('3q'),true);
+  input.value='/3Q';
+  await context.sendWave();
+  assert.equal(context.sent.get('action'),'3q-start');
+  assert.equal(context.document.getElementById('guidedModeControls').hidden,false);
+  input.value='Sal from my Crew, at a concert.';
+  await context.sendWave();
+  assert.equal(context.sent.get('action'),'3q-turn');
+  assert.deepEqual(JSON.parse(context.sent.get('crew')).map(member=>[member.name,member.context]),[['Sally Lee','Likes live music']]);
+  assert.equal(context.document.getElementById('guidedModeControls').hidden,true);
+  input.value='New topic';
+  await context.sendWave();
+  assert.equal(context.sent.get('action'),null);
+
+  context.localStorage={getItem(key){return key.endsWith('learnProfile')?'false':null;},setItem(){}};
+  context.lakeMemory=()=>({read:()=>null});
+  vm.runInContext(`chatHistory=[{role:'assistant',content:'Catching up with Sal',promptSuggestions:[{kind:'3q',label:'3Q',prompt:'/3q Catching up with Sal'}]}];`,context);
+  input.value='/w1';
+  await context.sendWave();
+  assert.equal(context.sent.get('action'),'3q-start');
+  assert.equal(context.sent.get('message'),'Catching up with Sal');
+  input.value='An unrelated local draft';
+  await context.sendWave({requestText:'/3q Catching up with Sal',suggestionKind:'3q',reuseAttachments:false});
+  assert.equal(context.sent.get('action'),'3q-start');
+  assert.equal(input.value,'An unrelated local draft');
+});
+
+test('3Q asks for missing Crew context once and formats exactly three finished questions', async () => {
+  const set={setup:'',body:'What gives you good chills?',heart:'What brings you peace?',mind:'What are you curious about lately?'};
+  const {handler,requests}=routeContext(args=>JSON.stringify(args.messages.at(-1).content==='Context needed'
+    ? {setup:'Who are you talking to, and are they in your Crew?',body:'',heart:'',mind:''} : set));
+  const crew=JSON.stringify([{id:'one',name:'Sally Lee',nickname:'Sal',relationship:'Friend',context:'Likes live music'}]);
+  async function send(action,message){
+    let status=200;
+    let reply;
+    await handler({body:{action,message,crew,showSuggestions:'true',learnFromMessage:'true'},files:[]},
+      {status(value){status=value;return this;},json(value){reply=value;}});
+    assert.equal(status,200);
+    return reply;
+  }
+  const start=await send('3q-start','Context needed');
+  assert.equal(start.reflection,'Who are you talking to, and are they in your Crew?');
+  assert.equal(start.guidedCompleted,undefined);
+  assert.match(requests[0].messages[0].content,/If two Crew cards could fit, ask which person/);
+  assert.match(requests[0].messages[0].content,/Likes live music/);
+  assert.match(requests[0].messages[0].content,/sensual anticipation or arousal/);
+  assert.equal(requests[0].response_format.json_schema.name,'lake_three_questions');
+  const finished=await send('3q-turn','Sal at a concert');
+  assert.equal(finished.reflection,`1. ${set.body}\n2. ${set.heart}\n3. ${set.mind}`);
+  assert.equal(finished.guidedCompleted,'3q');
+  assert.equal((await send('3q-start','I am catching up with Sal')).guidedCompleted,'3q');
+  assert.equal((await send('3q-end','End 3Q')).guidedCompleted,'3q');
+  assert.equal(requests.length,3);
+});
+
 test('general Coach and Lost & Found send distinct, evidence-based model instructions', async () => {
   const {handler,requests}=routeContext();
   async function send(action,coachingType='') {
@@ -733,6 +801,38 @@ test('missing Next Waves get a contextual retry without replacing the answer', a
   const parsed=require('../public/adaptive-suggestions').extract(result.reflection);
   assert.equal(parsed.text,'Gas giants have deep atmospheres.');
   assert.equal(parsed.suggestions.length,6);
+});
+
+test('a social Next Waves reply includes one runnable 3Q, honors recent dismissal, and stays off when disabled', async () => {
+  const choices=Array.from({length:6},(_,index)=>({label:`Option ${index}`,prompt:`Take approach ${index}`,kind:'branch'}));
+  const run=async (body,offer3Q=false)=>{
+    const modelChoices=offer3Q?[{label:'Three questions',prompt:'/3q about this chat',kind:'3q'},...choices]:choices;
+    const {handler}=routeContext(()=>`Keep it simple.\nLAKE_PROMPTS_JSON\n${JSON.stringify({suggestions:modelChoices})}\nEND_LAKE_PROMPTS_JSON`);
+    let result;
+    await handler({body:{showSuggestions:'true',...body},files:[]},{json(value){result=value;},status(){return this;}});
+    return require('../public/adaptive-suggestions').extract(result.reflection);
+  };
+  const message='What should I text her before our first date?';
+  const social=await run({message});
+  assert.equal(social.suggestions.length,6);
+  assert.deepEqual(social.suggestions.filter(item=>item.kind==='3q').map(item=>item.prompt),['/3q']);
+  const recent=await run({message,recentWaveIntents:'["/3q"]'},true);
+  assert.ok(recent.suggestions.every(item=>item.kind!=='3q'));
+  const unrelated=await run({message:'How do I sort a list of dates in SQL?'});
+  assert.ok(unrelated.suggestions.every(item=>item.kind!=='3q'));
+  assert.deepEqual((await run({message,showSuggestions:'false'},true)).suggestions,[]);
+});
+
+test('dismissing the 3Q chip sends a recent-offer marker without restoring the chip', async () => {
+  const context=browserContext();
+  context.saveSession=async()=>{};
+  context.saveSuggestionSignal=()=>{};
+  vm.runInContext(script.slice(script.indexOf('function dismissAdaptiveSuggestion('),script.indexOf('function dismissAdaptiveSuggestions(')),context);
+  vm.runInContext(`chatHistory=[{role:'assistant',content:'Try a casual question.',promptSuggestions:[{label:'3Q · Body, Heart & Mind',prompt:'/3q',kind:'3q'}]}]`,context);
+  context.dismissAdaptiveSuggestion(0);
+  assert.equal(vm.runInContext('chatHistory[0].promptSuggestions.length',context),0);
+  await context.sendWave({requestText:'What should I ask my friend while we catch up?'});
+  assert.deepEqual(JSON.parse(context.sent.get('recentWaveIntents')),['/3q']);
 });
 
 test('homepage pro-tip opens a short Socratic conversation without reattaching sources', async () => {

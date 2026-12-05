@@ -23,7 +23,8 @@
     h1{margin:0;color:var(--glow);font-size:26px;border-bottom:2px solid var(--line);padding-bottom:10px}
     .meta{color:var(--dim);font-size:12px;margin:8px 0 28px}
     .msg{margin:0 0 18px;break-inside:avoid-page}
-    .sender{font-weight:750;font-size:12px;margin-bottom:5px;color:var(--glow)}
+    .sender{display:flex;align-items:center;gap:7px;font-weight:750;font-size:12px;margin-bottom:5px;color:var(--glow)}
+    .sender img{width:22px;height:22px;flex:none}
     .sender.user{color:var(--user)}
     .text{margin:0;background:var(--surface);border:1px solid rgba(30,58,95,.65);padding:12px 16px;border-radius:10px;font-size:14px;overflow-wrap:anywhere}
     .text p,.text h2,.text h3,.text h4,.text ul,.text ol,.text pre,.text blockquote{margin:0 0 .6em}
@@ -72,8 +73,9 @@
   <script src="/export-names.js"></script>
   <script src="/pdf-writer.js"></script>
   <script src="/transcript-format.js"></script>
-  <script src="/transcript-pdf.js"></script>
-  <script src="/document-export.js"></script>
-  <script src="/transcript-print.js"></script>
+  <script src="/transcript-avatars.js?v=1"></script>
+  <script src="/transcript-pdf.js?v=avatars"></script>
+  <script src="/document-export.js?v=avatars"></script>
+  <script src="/transcript-print.js?v=avatars"></script>
 </body>
 </html>

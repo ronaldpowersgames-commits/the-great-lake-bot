@@ -3,7 +3,7 @@
   if(typeof module==='object' && module.exports)module.exports=api;
   else root.LakeAdaptiveSuggestions=api;
 })(typeof globalThis!=='undefined'?globalThis:this,function(){
-  const KINDS=new Set(['drill_down','branch','reinforce','quiz','test','counterpoint','action']);
+  const KINDS=new Set(['drill_down','branch','reinforce','quiz','test','counterpoint','action','3q']);
   const MOODS=new Set(['calm','shallow','analytical','stormy','drip']);
 
   function text(value,limit){return String(value||'').replace(/\s+/g,' ').trim().slice(0,limit);}
@@ -38,6 +38,31 @@
     kind:'drill_down',
     why:'A score becomes useful when its strongest, weakest and interaction-level causes are visible.'
   };
+
+  const THREE_QUESTIONS={
+    label:'3Q · Body, Heart & Mind',
+    prompt:'/3q',
+    kind:'3q',
+    why:'Find three easy questions that fit this conversation.'
+  };
+
+  function isThreeQuestionsPrompt(prompt){return /^\/3q(?:\s|$)/i.test(String(prompt||'').trim());}
+  function isThreeQuestions(item){return item?.kind==='3q' || isThreeQuestionsPrompt(item?.prompt);}
+
+  function hasSocialConversationRequest(message){
+    const value=text(message,2500);
+    const conversationalAsk=/\b(?:what (?:should|could|can|do) i (?:say|ask|text|reply)|(?:what|how) to (?:say|ask|text|reply|reconnect)|conversation starters?|questions? (?:to ask|i can ask)|(?:start|spark|keep|deepen|have) (?:the|a|our|this) conversation|something (?:easy |fun |playful )?to (?:say|ask|text))\b/i;
+    const socialSituation=/\b(?:first date|second date|date night|blind date|my date|my (?:old |new |best )?friends?|old friends?|my partner|my (?:girl|boy)friend|my crush|my spouse|my (?:sister|brother|cousin)|catching up|getting to know (?:someone|each other)|flirt(?:y|ing)?|small talk|over (?:coffee|drinks|dinner)|at (?:a|the) party|text (?:her|him|them))\b/i;
+    return conversationalAsk.test(value) && socialSituation.test(value);
+  }
+
+  function ensureThreeQuestions(items,{message='',recent=[],suppress=false}={}){
+    const candidates=items.filter(item=>!isThreeQuestions(item));
+    if(suppress || recent.some(isThreeQuestionsPrompt) ||
+        (!items.some(isThreeQuestions) && !hasSocialConversationRequest(message)))return candidates;
+    const size=[6,8,10].includes(items.length)?items.length:Math.min(10,candidates.length+1);
+    return [{...THREE_QUESTIONS},...candidates].slice(0,size);
+  }
 
   const FIRST_RESPONSE_MOVES=[
     {label:'Follow the strongest current',prompt:'Help me drill into the strongest signal in your answer and explain why it matters.',kind:'drill_down',why:'Shows how the Lake can move from a broad read into the governing detail.'},
@@ -114,5 +139,5 @@
     return {chosen:nonzero(profile.chosen),dismissed:nonzero(profile.dismissed),recent_chosen_kinds:profile.recent};
   }
 
-  return {KINDS:[...KINDS],SCORE_BREAKDOWN,FIRST_RESPONSE_MOVES,ALWAYS_MOVES,extract,ensureScoreBreakdown,ensureFirstResponse,ensureAlwaysSuggestions,normalizeProfile,record,summary};
+  return {KINDS:[...KINDS],SCORE_BREAKDOWN,FIRST_RESPONSE_MOVES,ALWAYS_MOVES,isThreeQuestions,ensureThreeQuestions,extract,ensureScoreBreakdown,ensureFirstResponse,ensureAlwaysSuggestions,normalizeProfile,record,summary};
 });

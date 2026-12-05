@@ -32,6 +32,12 @@ const base = process.env.LAKE_TEST_URL || 'http://localhost:3012';
       } });
       if (!localStorage.getItem('lakeUser')) {
         localStorage.setItem('lakeUser', JSON.stringify({ name: 'PDF Tester', email: 'pdf@example.test' }));
+        const portrait = document.createElement('canvas');
+        portrait.width = portrait.height = 100;
+        const pixels = portrait.getContext('2d');
+        pixels.fillStyle = '#f600a8';
+        pixels.fillRect(0, 0, 100, 100);
+        localStorage.setItem('lake_pdf@example.test_profilePic', portrait.toDataURL());
         localStorage.setItem('lake_pdf@example.test_sessions', JSON.stringify([{
           id: 'pdf-test', name: 'Export test', history: [
             { role: 'user', content: 'Budget notes for the October meeting.', time: '09:00',
@@ -63,6 +69,16 @@ const base = process.env.LAKE_TEST_URL || 'http://localhost:3012';
     const popup = await popupPromise;
     assert.equal(await popup.locator('link[rel="icon"]').getAttribute('href'), '/icon.svg');
     await popup.getByText('Partial reply', { exact: false }).waitFor();
+    assert.equal(await popup.getByRole('img', { name: 'You', exact: true }).count(), 1);
+    assert.equal(await popup.getByRole('img', { name: 'The Lake', exact: true }).count(), 2);
+    const pilotPhoto = await popup.locator('.sender.user img').evaluate(async image => {
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      const context = canvas.getContext('2d');
+      context.drawImage(image, 0, 0);
+      return [...context.getImageData(48, 48, 1, 1).data];
+    });
+    assert.ok(pilotPhoto[0] > 230 && pilotPhoto[1] < 20 && pilotPhoto[2] > 145, 'The PDF preview uses the current profile photo');
     await popup.getByRole('button', { name: 'Share PDF', exact: true }).click();
     await popup.waitForFunction(() => window.sharedPdf);
     const shared = await popup.evaluate(() => window.sharedPdf);
@@ -80,6 +96,9 @@ const base = process.env.LAKE_TEST_URL || 'http://localhost:3012';
     }, bytes.toString('base64'));
     assert.match(extracted, /Budget notes for the October meeting/);
     assert.match(extracted, /Partial reply/);
+    assert.match(extracted, /09:00/);
+    assert.doesNotMatch(extracted, /(?:You|The Lake)\s*·/);
+    assert.match(bytes.toString('latin1'), /\/Width 96\s+\/Height 96/);
     await popup.getByRole('button', { name: 'Copy PDF', exact: true }).click();
     await popup.waitForFunction(() => window.copiedPdf);
     assert.deepEqual(await popup.evaluate(() => window.copiedPdf), {type:'application/pdf',signature:'%PDF-'});
@@ -88,6 +107,7 @@ const base = process.env.LAKE_TEST_URL || 'http://localhost:3012';
       assert.equal(session.history.length, 2);
       assert.match(session.history[0].content, /Budget notes/);
       assert.equal(session.history[1].replyIncomplete, true);
+      assert.equal(session.authorAvatar, undefined);
       await route.fulfill({ json: { id: 'test-transcript' } });
     });
     popup.once('dialog', dialog => dialog.accept());
@@ -108,6 +128,7 @@ const base = process.env.LAKE_TEST_URL || 'http://localhost:3012';
         context.fillRect(0, 0, canvas.width, canvas.height);
         return canvas.toDataURL();
       });
+      const authorAvatar = await page.evaluate(() => LakeTranscriptAvatars.thumbnail(currentProfilePic));
       const sharedContent = [
         '### Styled heading',
         '',
@@ -127,7 +148,8 @@ const base = process.env.LAKE_TEST_URL || 'http://localhost:3012';
         if (route.request().headers()['x-lake-passphrase'] !== 'test unlock') {
           return route.fulfill({ status: 401, json: { unlockPrompt: 'Unlock test Tide' } });
         }
-        return route.fulfill({ json: { session: { name: 'Shared PDF test', history: [
+        return route.fulfill({ json: { session: { name: 'Shared PDF test', authorAvatar, history: [
+          { role: 'user', content: 'Recipient copy of the opening Wave.', time: '10:15' },
           { role: 'assistant', content: sharedContent, replyIncomplete: true,
             attachments: [{ name: 'fixture.png', data: imageData }, { name: 'unreadable.png', data: 'data:image/png;base64,dGVzdA==' }] }
         ] } } });
@@ -141,6 +163,9 @@ const base = process.env.LAKE_TEST_URL || 'http://localhost:3012';
       await reader.locator('#unlockForm button[type="submit"]').click();
       await reader.getByRole('heading', { name: 'Styled heading' }).waitFor();
       await reader.getByText('Partial reply', { exact: false }).waitFor();
+      assert.equal(await reader.locator('.sender img').count(), 2);
+      assert.equal(await reader.locator('article.user .sender img').getAttribute('src'),
+        await page.evaluate(async authorAvatar => (await LakeTranscriptAvatars.prepare(authorAvatar)).user, authorAvatar));
       assert.equal(await reader.getByRole('link', { name: /Ride the Wave/ }).getAttribute('href'), '/');
       const [sharedDownload] = await Promise.all([reader.waitForEvent('download'), saveShared.click()]);
       assert.match(sharedDownload.suggestedFilename(), /shared-pdf-test.*\.pdf$/);
@@ -160,6 +185,8 @@ const base = process.env.LAKE_TEST_URL || 'http://localhost:3012';
       assert.match(sharedText, /Final page marker/);
       assert.match(sharedText, /Partial reply/);
       assert.match(sharedText, /Attachment: unreadable\.png/);
+      assert.match(sharedText, /10:15/);
+      assert.doesNotMatch(sharedText, /You \(conversation author\)|The Lake/);
       await reader.evaluate(() => {
         window.jspdf = undefined;
         window.print = () => { window.printFallbackOpened = true; };

@@ -52,6 +52,20 @@ test('the rail normalizes suggestions to a unique even set with eight by default
   assert.equal(new Set(result.suggestions.map(item=>`${item.label}|${item.prompt}`.toLowerCase())).size,8);
 });
 
+test('3Q appears once for relevant social prompts and respects recently offered versions',()=>{
+  const ordinary=Array.from({length:6},(_,index)=>({label:`Move ${index}`,prompt:`Explore ${index}`,kind:'branch'}));
+  const message='What should I ask my old friend when we meet over coffee?';
+  const social=suggestions.ensureThreeQuestions(ordinary,{message});
+  assert.equal(social.length,6);
+  assert.deepEqual(social[0],{label:'3Q · Body, Heart & Mind',prompt:'/3q',kind:'3q',why:'Find three easy questions that fit this conversation.'});
+  const offered=[social[0],{label:'Launch three questions',prompt:'/3Q on this date',kind:'action'},...ordinary];
+  assert.equal(suggestions.ensureThreeQuestions(offered,{message}).filter(suggestions.isThreeQuestions).length,1);
+  assert.deepEqual(suggestions.ensureThreeQuestions(offered,{message,recent:['/3Q for coffee']}),ordinary);
+  assert.deepEqual(suggestions.ensureThreeQuestions(offered,{message,suppress:true}),ordinary);
+  assert.deepEqual(suggestions.ensureThreeQuestions(ordinary,{message:'Help me write a social media launch brief.'}),ordinary);
+  assert.deepEqual(suggestions.ensureThreeQuestions(ordinary,{message:'What questions can I ask a new supplier about lead times?'}),ordinary);
+});
+
 test('tap and dismissal signals stay bounded and non-identifying',()=>{
   let profile=suggestions.record({},'chosen',{kind:'test'});
   profile=suggestions.record(profile,'chosen',{kind:'test'});

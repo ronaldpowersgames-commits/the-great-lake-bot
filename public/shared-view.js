@@ -4,7 +4,7 @@
   const messages = document.getElementById('messages');
   const savePdf = document.getElementById('save-shared-pdf');
 
-  async function downloadSharedTide(sharedTitle, transcript, blocks) {
+  async function downloadSharedTide(sharedTitle, transcript, blocks, avatars) {
     savePdf.disabled = true;
     try {
       const imageBlocks = blocks.flatMap(messageBlocks => messageBlocks.filter(block => block.kind === 'image'));
@@ -18,7 +18,8 @@
         exported: exported.toLocaleString(),
         messages: transcript,
         blocks,
-        inlineRuns: LakeTranscriptFormat.inlineRuns
+        inlineRuns: LakeTranscriptFormat.inlineRuns,
+        avatars
       });
       doc.save(LakeExportNames.sessionTranscript('pdf', exported, sharedTitle));
     } catch {
@@ -83,6 +84,7 @@
     const { session } = await response.json();
     if (!session || !Array.isArray(session.history)) throw new Error('This shared conversation could not be read.');
     const { appendFormatted, transcriptBlocks } = LakeTranscriptFormat;
+    const avatars = await LakeTranscriptAvatars.prepare(session.authorAvatar).catch(() => null);
     title.textContent = session.name || 'Shared conversation';
     document.title = title.textContent + ' | The Great Lake';
     const transcript = [];
@@ -93,7 +95,18 @@
       if(['drip','shallow','calm','analytical','stormy'].includes(message.mood)) article.dataset.sentMood=message.mood;
       const sender = document.createElement('div');
       sender.className = 'sender';
-      sender.textContent = message.role === 'user' ? (message.mirror?'You (Mirror exercise)':'You (conversation author)') : (message.mirror?'The Lake · Mirror exercise':'The Lake');
+      const senderName = document.createElement('span');
+      senderName.className = 'sender-name';
+      senderName.textContent = message.role === 'user' ? (message.mirror?'You (Mirror exercise)':'You (conversation author)') : (message.mirror?'The Lake · Mirror exercise':'The Lake');
+      const avatar = avatars?.[LakeTranscriptAvatars.role(message.role)];
+      if (avatar) {
+        const icon = document.createElement('img');
+        icon.src = avatar;
+        icon.alt = '';
+        sender.classList.add('has-avatar');
+        sender.appendChild(icon);
+      }
+      sender.appendChild(senderName);
       const bubble = document.createElement('div');
       bubble.className = 'bubble';
       const messageBlocks = transcriptBlocks(message.content);
@@ -101,7 +114,7 @@
         messageBlocks.unshift({ kind: 'paragraph', text: '*' + LakeDocumentExport.partialNotice + '*' });
       }
       appendFormatted(bubble, messageBlocks);
-      transcript.push({ sender: sender.textContent, role: message.role, time: message.time });
+      transcript.push({ sender: senderName.textContent, role: message.role, time: message.time, mirror: Boolean(message.mirror) });
       blocks.push(messageBlocks);
       for (const file of message.attachments || []) {
         const label = document.createElement('div');
@@ -127,7 +140,7 @@
       messages.appendChild(article);
     }
     if (transcript.length) {
-      savePdf.onclick = () => downloadSharedTide(title.textContent, transcript, blocks);
+      savePdf.onclick = () => downloadSharedTide(title.textContent, transcript, blocks, avatars);
       savePdf.hidden = false;
     }
     const footer = document.getElementById('rideWaveFooter');

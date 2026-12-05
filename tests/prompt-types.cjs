@@ -57,6 +57,16 @@ const types = require('../public/prompt-types');
       }
     }
 
+    const social = await openType('Social');
+    await social.getByRole('button', { name: 'Start 3Q · Body, Heart & Mind', exact: true }).click();
+    assert.deepEqual(await page.evaluate(() => chosen.at(-1)), {mode:'3q'});
+    await page.getByRole('button', { name: /Prompt Suggestions/ }).click();
+    await page.locator('#suggestionsList').getByRole('button', { name: /3Q · Body, Heart & Mind/ }).click();
+    assert.deepEqual(await page.evaluate(() => chosen.at(-1)), {mode:'3q'});
+    await page.getByRole('button', { name: /Hotkeys/ }).click();
+    await page.locator('#lakeHotkeys').getByRole('button', { name: /3Q · Body, Heart & Mind/ }).click();
+    assert.deepEqual(await page.evaluate(() => chosen.at(-1)), {mode:'3q'});
+
     const learn = await openType('Learn');
     const learnScroll = learn.locator('.prompt-group-scroll');
     await learn.getByRole('button', { name: 'Coaching', exact: true }).click();

@@ -21,8 +21,9 @@
     #save-shared-pdf:disabled { opacity:.65; cursor:wait; }
     article { max-width: 92%; margin: 14px 0; }
     article.user { margin-left: auto; }
-    .sender { font-size: 12px; color: #a3b5c4; margin-bottom: 4px; }
-    .user .sender { text-align: right; }
+    .sender { display:flex; align-items:center; gap:6px; font-size: 12px; color: #a3b5c4; margin-bottom: 4px; }
+    .sender img { width:22px; height:22px; flex:none; }
+    .user .sender { justify-content:flex-end; }
     .bubble { padding: 10px 14px; border: 1px solid #294154; border-radius: 8px; background: #142a40; overflow-wrap: anywhere; }
     .user .bubble {
       background: color-mix(in srgb, #272334 83%, var(--sent-mood, #a393bc));
@@ -70,6 +71,7 @@
       header span, .sender, time, .attachment { color:#526477; }
       main { padding:16px 0 0; }
       .sender { break-after:avoid; }
+      .sender.has-avatar .sender-name { display:none; }
       article { max-width:none; }
       .bubble, .user .bubble, .bubble pre { background:#fff; color:#172033; border-color:#dbeafe; }
       .bubble blockquote { color:inherit; }
@@ -101,8 +103,9 @@
   <script src="/export-names.js"></script>
   <script src="/pdf-writer.js"></script>
   <script src="/transcript-format.js"></script>
-  <script src="/transcript-pdf.js"></script>
-  <script src="/document-export.js"></script>
-  <script src="/shared-view.js?v=4"></script>
+  <script src="/transcript-avatars.js?v=1"></script>
+  <script src="/transcript-pdf.js?v=avatars"></script>
+  <script src="/document-export.js?v=avatars"></script>
+  <script src="/shared-view.js?v=avatars"></script>
 </body>
 </html>

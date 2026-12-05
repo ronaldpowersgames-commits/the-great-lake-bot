@@ -15,18 +15,23 @@
     'lost-found': {
       command: 'lostfound', label: 'Lost & Found', icon: '🔎', endLabel: 'End search',
       opening: 'Help me retrace what happened to an item I misplaced.'
+    },
+    '3q': {
+      command: '3q', label: '3Q · Body, Heart & Mind', icon: '💬', endLabel: 'End 3Q',
+      opening: 'Help me find three natural questions for my social conversation.'
     }
   };
 
   function action(value) {
     if (typeof value !== 'string') return null;
-    const match = /^(career-coach|coach|lost-found)-(start|turn|end)$/.exec(value);
+    const match = /^(career-coach|coach|lost-found|3q)-(start|turn|end)$/.exec(value);
     return match ? {mode: match[1], phase: match[2]} : null;
   }
 
   function active(history) {
     for (let index = history.length - 1; index >= 0; index--) {
       const message = history[index];
+      if (message.role === 'assistant' && message.guidedCompleted === '3q') return null;
       if (message.role !== 'user') continue;
       const guided = action(message.action);
       if (guided?.phase === 'start') return {mode: guided.mode, type: message.coachingType};

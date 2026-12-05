@@ -31,7 +31,7 @@
     if (!pdfScripts) {
       pdfScripts = Promise.all([
         window.jspdf?.jsPDF || loadScript('/pdf-writer.js'),
-        window.LakeTranscriptPdf || loadScript('/transcript-pdf.js')
+        window.LakeTranscriptPdf || loadScript('/transcript-pdf.js?v=avatars')
       ]).catch(error => {
         pdfScripts = null;
         throw error;
@@ -276,7 +276,8 @@
       if (type === 'pdf') {
         await preparePdf();
         const blocks = messages.map(message => transcriptBlocks(markedText(message)));
-        blob = LakeTranscriptPdf.build({ title, exported:created.toLocaleString(), messages, blocks, inlineRuns }).output('blob');
+        const avatars = await LakeTranscriptAvatars.prepare(data.authorAvatar);
+        blob = LakeTranscriptPdf.build({ title, exported:created.toLocaleString(), messages, blocks, inlineRuns, avatars }).output('blob');
       } else {
         const formatted = messages.map(message => transcriptBlocks(message.text));
         blob = new Blob([htmlDocument(data, formatted, await faviconData())], { type:mimeTypes[type] });

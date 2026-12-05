@@ -215,6 +215,14 @@ app.use((req, res) => {
 // ============================================
 // ERROR HANDLING
 // ============================================
+app.use((err, req, res, next) => {
+  if (err.type === 'entity.too.large' && req.method === 'POST' && /^\/share\/?$/i.test(req.path)) {
+    return res.status(413).set('Cache-Control', 'no-store').json({
+      error: 'This Tide is too large for one link. Save the PDF or share selected excerpts.'
+    });
+  }
+  next(err);
+});
 app.use(errorHandler);
 
 // ============================================

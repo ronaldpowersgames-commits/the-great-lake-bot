@@ -1,5 +1,5 @@
 (function () {
-  function build({ title, exported, messages, blocks, inlineRuns }) {
+  function build({ title, exported, messages, blocks, inlineRuns, avatars }) {
     const doc = new window.jspdf.jsPDF({ unit:'pt', format:'a4', compress:true });
     const { width, height } = doc.internal.pageSize;
     const colors = {
@@ -189,9 +189,22 @@
     for (const [index, message] of messages.entries()) {
       const messageBlocks = blocks[index];
       const first = messageBlocks.find(block => block.kind !== 'gap');
-      room(first?.kind === 'heading' ? 83 : 56);
-      writeRuns([{ text:[message.sender, message.time].filter(Boolean).join(' · ') }],
-        { size:10, bold:true, color:message.role === 'user' ? colors.user : colors.lake });
+      const role = window.LakeTranscriptAvatars?.role(message.role);
+      const avatar = avatars?.[role];
+      const color = role === 'user' ? colors.user : colors.lake;
+      room((first?.kind === 'heading' ? 83 : 56) + (avatar ? 5 : 0));
+      if (avatar) {
+        const top = y;
+        doc.addImage(avatar, 'PNG', margin, top, 17, 17, 'lake-transcript-avatar-' + role);
+        const label = [message.mirror && 'Mirror exercise', message.time].filter(Boolean).join(' · ');
+        if (label) {
+          y += 2;
+          writeRuns([{ text:label }], { x:margin+24, size:10, bold:true, color });
+        }
+        y = Math.max(y, top + 18);
+      } else {
+        writeRuns([{ text:[message.sender, message.time].filter(Boolean).join(' · ') }], { size:10, bold:true, color });
+      }
       y += 3;
       card = { top:y, draw:[] };
       y += 10;

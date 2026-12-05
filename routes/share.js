@@ -23,7 +23,9 @@ function publicSession(session) {
   const result = {
     name: String(session.name || 'Shared conversation').slice(0, 200),
     time: String(session.time || ''),
-    history: session.history.filter(message => ['user', 'assistant'].includes(message.role) &&
+    ...(typeof session.authorAvatar === 'string' && session.authorAvatar.length <= 64 * 1024 &&
+      /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(session.authorAvatar) ? { authorAvatar: session.authorAvatar } : {}),
+    history: session.history.filter(message => ['user', 'assistant'].includes(message?.role) &&
       !['total', 'both'].includes(message.snapshot?.scope) &&
       !['snapshot-total', 'snapshot-both'].includes(message.action)).map(message => ({
       role: message.role,
@@ -32,7 +34,7 @@ function publicSession(session) {
       ...(message.role === 'assistant' && message.replyIncomplete === true ? { replyIncomplete: true } : {}),
       ...(['drip','shallow','calm','analytical','stormy'].includes(message.mood)?{mood:message.mood}:{}),
       ...(message.mirror ? {mirror:{simulated:message.role==='assistant',mode:message.mirror.mode==='lab'?'lab':'pure'}} : {}),
-      attachments: Array.isArray(message.attachments) ? message.attachments.map(file => ({
+      attachments: Array.isArray(message.attachments) ? message.attachments.filter(Boolean).map(file => ({
         name: String(file.name || 'Attachment').slice(0, 200),
         ...(typeof file.data === 'string' && /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(file.data)
           ? { data: file.data } : {})
