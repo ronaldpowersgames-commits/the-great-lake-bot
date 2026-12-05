@@ -38,7 +38,7 @@ header nav { align-items: center; column-gap: .85rem; }
 .connect-link { display: inline-flex; align-items: center; min-height: 44px; padding: .5rem .75rem; border: 1px solid #4b6b86; border-radius: 7px; background: #15436b; color: #e9f4ff; font-weight: 650; text-decoration: none; }
 .connect-link.quiet { background: #0a1a29; color: var(--accent); }
 .connect-link:hover { border-color: var(--accent); }
-#direct-connections, #investigations, #source, #account, #restricted { scroll-margin-block-start: 1rem; }
+#direct-connections, #message-export-import, #investigations, #source, #account, #restricted { scroll-margin-block-start: 1rem; }
 #provider-availability:empty { display: none; }
 #provider-availability { color: #c4ddf0; }
 .provider-group, #provider-sign-in { margin-bottom: .8rem; }
@@ -59,3 +59,6 @@ header nav { align-items: center; column-gap: .85rem; }
 details { margin: .7rem 0; }
 summary { cursor: pointer; padding: .25rem 0; }
 li { margin: .45rem 0; }
+.message-import-results .check { margin-bottom: 0; }
+#meta-export-status:empty { display: none; }
+#meta-export-status { margin-top: .7rem; }

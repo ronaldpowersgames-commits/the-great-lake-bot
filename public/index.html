@@ -6600,13 +6600,13 @@ async function openStagedLakeEvidence() {
   try {
     const file = await LakeSessionStore.takePackage(id, owner);
     if (verifiedLakeAccount !== owner) return;
-    if (!file || !['connection-evidence.txt', 'lake-source-project.txt', 'lake-actions.txt'].includes(file.name) || file.type !== 'text/plain' || file.size > 120 * 1024) {
+    if (!file || !['connection-evidence.txt', 'imported-messages.txt', 'lake-source-project.txt', 'lake-actions.txt'].includes(file.name) || file.type !== 'text/plain' || file.size > 120 * 1024) {
       showToast('The selected message is no longer available. Select it again in Connection Hub.');
       return;
     }
     newSession();
     await addSelectedFiles([file]);
-    if (file.name !== 'connection-evidence.txt') activeLakeCallAttachment = { file, text: (await file.text()).slice(0, 980) };
+    if (['lake-source-project.txt', 'lake-actions.txt'].includes(file.name)) activeLakeCallAttachment = { file, text: (await file.text()).slice(0, 980) };
     showToast('Added to a new Tide. Send a Wave when you’re ready to use it.');
   } catch {
     showToast('Could not open the selected message. Try selecting it again in Connection Hub.');

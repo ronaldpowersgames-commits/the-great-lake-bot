@@ -7,12 +7,13 @@
   <meta name="color-scheme" content="dark">
   <title>Lake SOURCE · The Great Lake</title>
   <link rel="icon" href="/icon.svg">
-  <link rel="stylesheet" href="/connections.css?v=source-accounts">
+  <link rel="stylesheet" href="/connections.css?v=message-import">
   <script defer src="/session-store.js?crew-storage=3"></script>
   <script defer src="/whatsapp-export.js"></script>
+  <script defer src="/lake-message-import.js"></script>
   <script defer src="/lake-passkeys.js"></script>
   <script defer src="/action-center-entry.js"></script>
-  <script defer src="/connections.js?v=source-accounts"></script>
+  <script defer src="/connections.js?v=message-import"></script>
 </head>
 <body>
 <main>
@@ -22,6 +23,7 @@
     <nav class="actions" aria-label="Lake SOURCE tools">
       <a class="connect-link" href="#direct-connections">Connect accounts</a>
       <a id="source-search-link" class="connect-link quiet" href="#investigations" hidden>Search linked apps</a>
+      <a class="connect-link quiet" href="#message-export-import">Import message exports</a>
       <a href="/action-center.html">Action Center</a>
       <a href="/visual-studio.html">Visual Studio</a>
       <a href="/meeting-studio/">Meeting Studio</a>
@@ -59,7 +61,41 @@
     </div>
     <div id="providers" class="cards"></div>
     <p class="muted provider-note">Each provider controls which messages and files can be read. On-demand search results stay in this session until you choose to use them.</p>
-    <a href="#restricted">View other apps and import options</a>
+    <div class="actions">
+      <a href="#message-export-import">Import personal message exports</a>
+      <a href="#restricted">View other apps</a>
+    </div>
+  </section>
+  <section id="message-export-import" aria-labelledby="meta-export-title" tabindex="-1">
+    <h2 id="meta-export-title">Import message exports</h2>
+    <p>Read Facebook Messenger, Instagram, or a compatible conversation JSON in this browser. If your export is a ZIP,
+      unzip it and choose the conversation JSON files, such as <code>message_1.json</code>.</p>
+    <form id="meta-import">
+      <label for="meta-export-files">Message export JSON files</label>
+      <input type="file" id="meta-export-files" accept=".json,application/json" multiple required>
+      <button>Read JSON exports</button>
+    </form>
+    <p id="meta-export-status" role="status"></p>
+    <div id="meta-export-preview" hidden>
+      <label for="meta-export-conversation">Conversation</label>
+      <select id="meta-export-conversation"><option value="">All conversations</option></select>
+      <label for="meta-export-query">Search imported messages</label>
+      <input type="search" id="meta-export-query" maxlength="500">
+      <div class="actions">
+        <button type="button" id="meta-export-select-page">Select this page</button>
+        <button type="button" id="meta-export-clear-selection">Clear selection</button>
+        <button type="button" id="meta-export-use">Use selected in a Tide</button>
+        <button type="button" id="meta-export-clear">Clear import</button>
+      </div>
+      <p id="meta-export-selection" class="muted" aria-live="polite"></p>
+      <p class="muted">Preview stays in this tab. The Tide opens with your selection attached as a draft.</p>
+      <p id="meta-export-coverage" class="muted" aria-live="polite"></p>
+      <div id="meta-export-results" class="message-import-results"></div>
+      <div class="actions" id="meta-export-pages" hidden>
+        <button type="button" id="meta-export-previous">Previous messages</button>
+        <button type="button" id="meta-export-next">Next messages</button>
+      </div>
+    </div>
   </section>
   <section id="investigations" hidden aria-labelledby="investigation-title">
     <h2 id="investigation-title">Investigate</h2>
@@ -176,7 +212,7 @@
   <section id="restricted" aria-labelledby="restricted-title" tabindex="-1">
     <h2 id="restricted-title">Other applications</h2>
     <ul id="restricted-list"></ul>
-    <p>Already have a conversation export as a text file? <a href="/">Open The Lake</a> and attach it to a Tide with <strong>Drop a Chat-Log</strong>.</p>
+    <p>For a conversation JSON, <a href="#message-export-import">import a message export</a>. For a text file, <a href="/">open The Lake</a> and use <strong>Drop a Chat-Log</strong>.</p>
   </section>
 </main>
 </body>

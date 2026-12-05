@@ -75,12 +75,21 @@ The connector uses Microsoft Graph to search available Teams messages, list rece
 - **Instagram Professional.** Configure Business Login for Instagram in a Meta app, register APP_ORIGIN + /connections/oauth/instagram/callback, and set INSTAGRAM_CLIENT_ID and INSTAGRAM_CLIENT_SECRET to the Instagram app credentials. Grant instagram_business_basic to browse and search available media captions. To also browse available conversations and read threads, enable the applicable Meta messaging setup and grant instagram_business_manage_messages, then set INSTAGRAM_ENABLE_INBOX=true.
 - **Facebook Page.** Register APP_ORIGIN + /connections/oauth/facebook/callback on a dedicated Facebook Login for Business app, create a configuration that returns a User token with pages_show_list and pages_read_engagement, and set FACEBOOK_CLIENT_ID, FACEBOOK_CLIENT_SECRET, FACEBOOK_LOGIN_CONFIG_ID and FACEBOOK_PAGE_ID. The authorizing user must manage the configured Page. For Page inbox access, add pages_manage_metadata and pages_messaging to the configuration, set FACEBOOK_ENABLE_INBOX=true, and authorize with the Page’s messaging permission. Disconnect attempts to revoke authorization for the dedicated Facebook app.
 
-Meta controls eligibility and App Review. Both connectors read only available data from the authorized asset. Search matches captions or post text on the retrieved pages. Inbox reads are on demand and can have provider history limits. The app never sends or publishes on Meta, and Meta content is excluded from model synthesis. Disconnect Instagram in the Hub to delete local credentials and remove the app authorization in Instagram if provider revocation is still needed. Personal Instagram accounts and personal Facebook Messenger inboxes are outside these direct APIs. The Lake does not currently import personal Meta archives.
+Meta controls eligibility and App Review. Both connectors read only available data from the authorized asset. Search matches captions or post text on the retrieved pages. Inbox reads are on demand and can have provider history limits. The app never sends or publishes on Meta, and Meta connector results are excluded from automatic model synthesis. Disconnect Instagram in the Hub to delete local credentials and remove the app authorization in Instagram if provider revocation is still needed.
 
 - [Instagram login](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/business-login)
 - [Instagram conversations](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/conversations-api)
 - [Facebook Page posts](https://developers.facebook.com/docs/graph-api/reference/page/published_posts/)
 - [Facebook Page conversations](https://developers.facebook.com/docs/graph-api/reference/page/conversations)
+
+### Personal message exports
+
+In Meta Accounts Center, select **Your information and permissions → Export your information**, then choose **Messages** and **JSON**. Extract the downloaded ZIP and open **Lake SOURCE → Import message exports**. Choose one or more conversation JSON files such as `message_1.json`. Add more parts to the current preview if the export splits one conversation across files. Use Messenger’s **Download message storage data** for encrypted conversations available in Secure Storage.
+
+Search by conversation, sender, date or message text. **Use selected in a Tide** attaches an unsent text transcript under your signed-in Lake account. It includes the sender, timestamp, filename and entry number. Export files are parsed locally. Media entries appear as descriptions, and the browser does not fetch them. Selected text follows ordinary Tide handling if you send the draft.
+
+- [Export your information from Accounts Center](https://www.facebook.com/help/230304858213063)
+- [Download Messenger Secure Storage data](https://www.facebook.com/help/messenger-app/677912386869109)
 
 ### Additional candidates
 
