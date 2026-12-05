@@ -7,17 +7,17 @@ const user = { id: owner, email: 'mobile@example.test', name: 'Mobile captain' }
 const partSize = 256 * 1024;
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 
-function tideFixture(id, byteLength) {
+function tideFixture(id, byteLength, { title = `${id} Tide`, message = `Notes for ${id}`, revision = 'original' } = {}) {
   const name = `${id}.pdf`;
   const data = 'data:application/pdf;base64,' + Buffer.alloc(byteLength, id.charCodeAt(0)).toString('base64');
   const tide = {
-    id, name: `${id} Tide`, nameSource: 'manual', time: '2026-11-01T00:00:00Z',
-    history: [{ role: 'user', content: `Notes for ${id}`, attachments: [{ name, type: 'application/pdf', data }] }]
+    id, name: title, nameSource: 'manual', time: '2026-11-01T00:00:00Z',
+    history: [{ role: 'user', content: message, attachments: [{ name, type: 'application/pdf', data }] }]
   };
   const encoded = Buffer.from(JSON.stringify(tide));
   const payloads = new Map();
   for (let offset = 0; offset < encoded.length; offset += partSize) {
-    const part = `${id}-${payloads.size}`;
+    const part = `${id}-${revision}-${payloads.size}`;
     payloads.set(part, encoded.subarray(offset, offset + partSize).toString('base64'));
   }
   return { id, name, dataHash: sha256(data), hash: sha256(encoded), payloads };
@@ -139,8 +139,27 @@ function tideFixture(id, byteLength) {
     assert.equal(await page.evaluate(id => LakeSessionStore.isTideOverview(allSessions.find(tide => tide.id === id)), first.id), true);
     assert.equal((await getDataHash('stored', first.id)).hash, first.dataHash);
     assert.equal(await page.evaluate(async id => (await LakeSessionStore.readTide(storageKey('sessions'), id)).history.at(-1).content, first.id), 'Saved after switching Tides');
+
+    const accountTide = tideFixture(second.id, 360000, {
+      title: 'Account copy of beta', message: 'Updated on another device', revision: 'account-edit'
+    });
+    for (const [id, data] of accountTide.payloads) allParts.set(id, data);
+    const accountEntry = { hash: accountTide.hash, parts: [...accountTide.payloads.keys()] };
+    manifest.entries[`tide:${second.id}`] = accountEntry;
+    manifest.version = 'fixture-account-edit';
+    const readsBeforeConflict = reads.length;
+    await page.evaluate(() => { toggleDepths(); showDepthsTab('backup'); });
+    await page.getByRole('button', { name: 'Resume on this device' }).click();
+    await page.waitForFunction(() => document.getElementById('accountSyncStatus').textContent.startsWith('Last synced'));
+    assert.deepEqual(reads.slice(readsBeforeConflict), [accountEntry.parts]);
+    assert.equal(await page.locator('#accountSyncConflicts button').count(), 0);
+    assert.deepEqual(await getDataHash('stored', second.id), { name: 'Account copy of beta', hash: second.dataHash });
+    assert.equal(await page.evaluate(() => chatHistory[0].content), 'Updated on another device');
+    assert.deepEqual(manifest.entries[`tide:${second.id}`], accountEntry);
+    assert.notEqual(manifest.entries[`tide:${first.id}`].hash, first.hash, 'A one-sided Tide edit should still upload');
+    assert.ok(manifest.entries['tide:other-tab'], 'A new local Tide should still upload');
     assert.deepEqual(errors, []);
-    console.log('iPhone-sized Chrome verified interrupted sync resume, attachment hydration, safe rename, and the pause link.');
+    console.log('iPhone-sized Chrome verified interrupted sync resume, attachment hydration, safe rename, pause, and automatic account Tide conflict resolution.');
   } finally {
     await browser.close();
   }

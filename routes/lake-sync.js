@@ -10,6 +10,7 @@ const batchSize = 8;
 // 256 KiB of binary data per part, encoded as base64 for the JSON transport.
 const maxPartLength = 349528;
 const crewMemoryEntry = 'value:crewMemoryV1';
+const changedAccount = 'The account Lake changed. Sync will retry.';
 
 function validEntries(entries) {
   if (!entries || typeof entries !== 'object' || Array.isArray(entries)) return false;
@@ -23,7 +24,7 @@ const partIds = entries => new Set(Object.values(entries).flatMap(ref => ref?.pa
 
 function createLakeSyncRouter(vault = createVault()) {
   const router = express.Router();
-  const handle = operation => async (req, res) => {
+  const handle = (step, operation) => async (req, res) => {
     const owner = req.lakeAccount?.id;
     if (!owner || !uuid.test(owner) || req.get('X-Lake-Account') !== owner) {
       return res.status(401).json({ error: 'Sign in to sync your Lake.' });
@@ -31,17 +32,20 @@ function createLakeSyncRouter(vault = createVault()) {
     if (!vault.enabled) return res.status(503).json({ error: 'Lake sync storage is unavailable.' });
     try { await operation(req, res, owner); }
     catch (error) {
-      if (error.status === 409) return res.status(409).json({ error: 'The account Lake changed. Sync will retry.' });
+      if (error?.status === 409) return res.status(409).json({ error: changedAccount });
+      console.warn('Lake sync storage failure', {
+        step, reason: error?.storageFailure || 'unexpected', upstreamStatus: error?.upstreamStatus
+      });
       res.status(503).json({ error: 'Lake sync storage could not complete the request. Try again.' });
     }
   };
 
-  router.get('/', handle(async (_req, res, owner) => {
+  router.get('/', handle('read account index', async (_req, res, owner) => {
     const row = await vault.get(owner, bucket, 'head');
     res.json({ version: row?.version || null, entries: row?.value.entries || {} });
   }));
 
-  router.post('/parts', handle(async (req, res, owner) => {
+  router.post('/parts', handle('upload parts', async (req, res, owner) => {
     const parts = req.body.parts;
     if (!Array.isArray(parts) || parts.length < 1 || parts.length > batchSize ||
         parts.some(part => !part || typeof part.id !== 'string' || !uuid.test(part.id) ||
@@ -49,33 +53,40 @@ function createLakeSyncRouter(vault = createVault()) {
           (part.data !== '' && (part.data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(part.data))))) {
       return res.status(400).json({ error: 'Invalid Lake sync data part.' });
     }
-    await Promise.all(parts.map(async ({ id, data }) => {
-      try { await vault.save(owner, bucket, id, { data }); }
-      catch (error) {
-        if (error.status !== 409 || (await vault.get(owner, bucket, id))?.value.data !== data) throw error;
+    const incoming = new Map();
+    for (const { id, data } of parts) {
+      if (incoming.has(id) && incoming.get(id) !== data) return res.status(409).json({ error: changedAccount });
+      incoming.set(id, data);
+    }
+    const inserted = await vault.insertMany(owner, bucket, [...incoming].map(([id, data]) => ({ id, value: { data } })));
+    const repeated = [...incoming.keys()].filter(id => !inserted.has(id));
+    if (repeated.length) {
+      const existing = await vault.getMany(owner, bucket, repeated);
+      if (repeated.some(id => existing.get(id)?.value.data !== incoming.get(id))) {
+        return res.status(409).json({ error: changedAccount });
       }
-    }));
+    }
     res.json({ ok: true });
   }));
 
-  router.post('/read', handle(async (req, res, owner) => {
+  router.post('/read', handle('download parts', async (req, res, owner) => {
     const ids = req.body.ids;
     if (!Array.isArray(ids) || ids.length < 1 || ids.length > batchSize ||
         ids.some(id => typeof id !== 'string' || !uuid.test(id))) {
       return res.status(400).json({ error: 'Invalid Lake sync part request.' });
     }
-    const rows = await Promise.all(ids.map(id => vault.get(owner, bucket, id)));
-    if (rows.some(row => !row)) return res.status(409).json({ error: 'The account Lake changed. Sync will retry.' });
-    res.json({ parts: rows.map(row => row.value.data) });
+    const rows = await vault.getMany(owner, bucket, ids);
+    if (ids.some(id => !rows.has(id))) return res.status(409).json({ error: changedAccount });
+    res.json({ parts: ids.map(id => rows.get(id).value.data) });
   }));
 
-  router.post('/', handle(async (req, res, owner) => {
+  router.post('/', handle('publish account index', async (req, res, owner) => {
     const { version, entries } = req.body;
     if ((version !== null && (typeof version !== 'string' || !uuid.test(version))) || !validEntries(entries)) {
       return res.status(400).json({ error: 'Invalid Lake sync index.' });
     }
     const previous = await vault.get(owner, bucket, 'head');
-    if ((previous?.version || null) !== version) return res.status(409).json({ error: 'The account Lake changed. Sync will retry.' });
+    if ((previous?.version || null) !== version) return res.status(409).json({ error: changedAccount });
     // An old tab can mistake the migrated browser key for a deletion or write a stale copy.
     const currentCrew = previous?.value.entries[crewMemoryEntry];
     if (req.get('X-Lake-Crew-Storage') !== 'indexeddb' &&

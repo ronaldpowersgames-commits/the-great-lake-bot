@@ -49,15 +49,29 @@ function fakeServices() {
     const url = new URL(input);
     const method = init.method || 'GET';
     const bearer = init.headers?.Authorization;
-    calls.push({ url: url.toString(), method, bearer, form: init.body });
+    calls.push({ url: url.toString(), method, bearer, form: init.body, prefer: init.headers?.Prefer });
     if (url.host === 'lake-store.example' && url.pathname === '/rest/v1/lake_confluence') {
       assert.equal(init.headers.apikey, 'service-key');
-      const matching = rows.filter(row => [...url.searchParams].filter(([, value]) => value.startsWith('eq.'))
-        .every(([key, value]) => row[key] === value.slice(3)));
+      const matching = rows.filter(row => [...url.searchParams].every(([key, value]) => {
+        if (value.startsWith('eq.')) return row[key] === value.slice(3);
+        if (value.startsWith('in.(') && value.endsWith(')')) return value.slice(4, -1).split(',').includes(row[key]);
+        return true;
+      }));
       if (method === 'GET') return json(matching.slice().reverse().slice(Number(url.searchParams.get('offset') || 0),
         Number(url.searchParams.get('offset') || 0) + Number(url.searchParams.get('limit') || 100)));
       if (method === 'POST') {
         const row = JSON.parse(init.body);
+        if (Array.isArray(row)) {
+          assert.match(init.headers.Prefer, /resolution=ignore-duplicates/);
+          assert.equal(url.searchParams.get('select'), 'id');
+          const added = [];
+          for (const item of row) {
+            if (rows.some(existing => existing.owner === item.owner && existing.bucket === item.bucket && existing.id === item.id)) continue;
+            rows.push(item);
+            added.push({ id: item.id });
+          }
+          return json(added, 201);
+        }
         if (rows.some(item => item.owner === row.owner && item.bucket === row.bucket && item.id === row.id)) return json({}, 409);
         rows.push(row);
         return json([row], 201);
@@ -597,16 +611,33 @@ test('account sync encrypts stored data, isolates accounts and rejects stale com
   const { api, fake } = await fixture(t);
   const headers = { 'X-Lake-Account': owner };
   const part = { id: '98fef087-ff54-42cf-9eb4-a1c14153452b', data: Buffer.from('private Tide attachment').toString('base64') };
+  const second = { id: 'b7abb91e-9592-4ece-8123-60eb4409d8b3', data: Buffer.from('second private part').toString('base64') };
   assert.equal((await api('/account/sync', { headers, session: null })).status, 401);
   assert.equal((await api('/account/sync/parts', { headers, session: 'lake-second', body: { parts: [part] } })).status, 401);
-  assert.equal((await api('/account/sync/parts', { headers, body: { parts: [part] } })).status, 200);
-  assert.equal((await api('/account/sync/parts', { headers, body: { parts: [part] } })).status, 200);
-  const entries = { 'tide:saved': { hash: 'a'.repeat(64), parts: [part.id] } };
+  const bulk = () => api('/account/sync/parts', { headers, body: { parts: [part, second] } });
+  const beforeUpload = fake.calls.length;
+  assert.equal((await bulk()).status, 200);
+  const writes = fake.calls.slice(beforeUpload).filter(call => call.method === 'POST' && new URL(call.url).pathname === '/rest/v1/lake_confluence');
+  assert.equal(writes.length, 1);
+  assert.match(writes[0].prefer, /ignore-duplicates/);
+  assert.equal(JSON.parse(writes[0].form).length, 2);
+  assert.equal((await bulk()).status, 200);
+  assert.equal((await api('/account/sync/parts', { headers, body: { parts: [{ ...part, data: second.data }] } })).status, 409);
+  assert.equal((await api('/account/sync/parts', { headers, body: { parts: [part, { ...part, data: second.data }] } })).status, 409);
+  const entries = { 'tide:saved': { hash: 'a'.repeat(64), parts: [part.id, second.id] } };
   const saved = await api('/account/sync', { headers, body: { version: null, entries } });
   assert.equal(saved.status, 200);
   assert.deepEqual((await api('/account/sync', { headers })).data.entries, entries);
   assert.equal((await api('/account/sync', { headers, body: { version: null, entries: {} } })).status, 409);
-  assert.deepEqual((await api('/account/sync/read', { headers, body: { ids: [part.id] } })).data.parts, [part.data]);
+  const beforeRead = fake.calls.length;
+  assert.deepEqual((await api('/account/sync/read', { headers, body: { ids: [second.id, part.id, second.id] } })).data.parts,
+    [second.data, part.data, second.data]);
+  const reads = fake.calls.slice(beforeRead).filter(call => call.method === 'GET').map(call => new URL(call.url))
+    .filter(url => url.pathname === '/rest/v1/lake_confluence');
+  assert.equal(reads.length, 1);
+  assert.equal(reads[0].searchParams.get('owner'), 'eq.' + owner);
+  assert.equal(reads[0].searchParams.get('bucket'), 'eq.lake-sync');
+  assert.equal(reads[0].searchParams.get('id'), `in.(${second.id},${part.id})`);
   assert.deepEqual((await api('/account/sync', { session: 'lake-second', headers: { 'X-Lake-Account': other } })).data.entries, {});
   assert.equal((await api('/account/sync/read', { session: 'lake-second', headers: { 'X-Lake-Account': other },
     body: { ids: [part.id] } })).status, 409);
@@ -649,6 +680,27 @@ test('sync plans first-time merges, edits, deletions and simultaneous changes wi
   assert.equal(new Map(plan(local, remote, base, choices).decisions).get('collision'), 'remote');
   local.set('collision', { hash: 'changed again' });
   assert.equal(plan(local, remote, base, choices).conflicts[0].id, 'collision');
+});
+
+test('conflicting Tides follow the account while new Tides and one-sided changes still sync', () => {
+  const cases = [
+    ['both edited', 'device edit', 'account edit', 'original', 'remote'],
+    ['device removed a Tide the account edited', undefined, 'account edit', 'original', 'remote'],
+    ['account removed a Tide the device edited', 'device edit', null, 'original', 'remote'],
+    ['first sync with a different account copy', 'device copy', 'account copy', undefined, 'remote'],
+    ['first sync with an account deletion', 'device copy', null, undefined, 'remote'],
+    ['new Tide from this device', 'new', undefined, undefined, 'local'],
+    ['device edit only', 'device edit', 'original', 'original', 'local'],
+    ['account edit only', 'original', 'account edit', 'original', 'remote'],
+    ['device deletion only', undefined, 'original', 'original', 'local']
+  ];
+  const tide = 'tide:identity';
+  for (const [description, here, there, before, side] of cases) {
+    const local = new Map(here === undefined ? [] : [[tide, { hash: here }]]);
+    const remote = there === undefined ? {} : { [tide]: there === null ? null : { hash: there } };
+    const base = before === undefined ? {} : { [tide]: before };
+    assert.deepEqual(plan(local, remote, base), { decisions: [[tide, side]], conflicts: [] }, description);
+  }
 });
 
 test('account downloads batch parts across items, report progress, and verify all edits before applying', async t => {
