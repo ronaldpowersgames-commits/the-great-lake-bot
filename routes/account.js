@@ -4,6 +4,8 @@ const rateLimit = require('express-rate-limit');
 const { randomBytes, createHash } = require('node:crypto');
 const { createLakeSyncRouter } = require('./lake-sync');
 
+const taskEntry = value => value === 'tasks' || value === 'new-task' ? value : undefined;
+
 function createAccountRouter({ url = process.env.SUPABASE_URL, key = process.env.SUPABASE_PUBLISHABLE_KEY,
   appOrigin = process.env.APP_ORIGIN, secure = process.env.NODE_ENV === 'production',
   passkeysEnabled = process.env.LAKE_PASSKEYS_ENABLED === '1', fetchImpl = fetch, syncVault } = {}) {
@@ -105,8 +107,9 @@ function createAccountRouter({ url = process.env.SUPABASE_URL, key = process.env
         ? req.body.packageId : undefined;
       const evidenceId = launch && typeof req.body.evidenceId === 'string' && /^[0-9a-f-]{36}$/i.test(req.body.evidenceId)
         ? req.body.evidenceId : undefined;
+      const open = launch ? taskEntry(req.body.open) : undefined;
       res.cookie(pendingName, JSON.stringify({
-        verifier, remember: req.body.remember === true, created: Date.now(), launch, packageId, evidenceId
+        verifier, remember: req.body.remember === true, created: Date.now(), launch, packageId, evidenceId, open
       }), { ...pendingOptions, maxAge: 60 * 60 * 1000 });
       res.json({ ok: true });
     } catch (error) {
@@ -131,7 +134,9 @@ function createAccountRouter({ url = process.env.SUPABASE_URL, key = process.env
       ? '#lake-package=' + pending.packageId : '';
     const evidenceHash = launch && typeof pending.evidenceId === 'string' && /^[0-9a-f-]{36}$/i.test(pending.evidenceId)
       ? '#lake-evidence=' + pending.evidenceId : '';
-    const destination = status => (launch ? '/?account=' : '/connections.html?status=') + status + (packageHash || evidenceHash);
+    const open = launch ? taskEntry(pending.open) : undefined;
+    const destination = status => (launch ? '/?account=' : '/connections.html?status=') + status +
+      (packageHash || evidenceHash || (open && status === 'signed-in' ? '&open=' + open : ''));
     const age = Date.now() - pending?.created;
     const validProof = /^[A-Za-z0-9_-]{43}$/.test(pending?.verifier || '') && Number.isFinite(age) && age >= 0 && age <= 60 * 60 * 1000;
     if (!validProof) {

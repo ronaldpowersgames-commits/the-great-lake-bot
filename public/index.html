@@ -11,6 +11,7 @@
 <link rel="manifest" href="/manifest.json">
 <link rel="stylesheet" href="/crew-connections.css">
 <link rel="stylesheet" href="/lake-live-voice.css">
+<link rel="stylesheet" href="/lake-floating-tools.css">
 <title>The Great Lake</title>
 <style>
 /* ── RESET ── */
@@ -1443,9 +1444,14 @@ body.post-cards-open .dock-toggle { display:none!important; }
 .reply-notice { position: sticky; bottom: 8px; margin-top: auto; align-self: center; width: min(100%, 440px); flex-shrink: 0; padding: 10px 13px; border: 1px solid var(--lake-light); border-radius: 8px; background: var(--dock-bg); color: var(--text-primary); text-align: left; cursor: pointer; font: inherit; z-index: 2; transition: transform .25s ease, opacity .25s ease; touch-action: pan-y; }
 .reply-notice span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .reply-notice .reply-preview { margin-top: 3px; color: var(--text-secondary); }
-.snapshot-menu { position: fixed; z-index: 100; width: 220px; max-width: calc(100vw - 16px); padding: 5px; border: 1px solid var(--dock-border); border-radius: 8px; background: var(--dock-bg); box-shadow: 0 8px 24px rgba(0,0,0,0.3); }
+.snapshot-menu { position: fixed; z-index: 100; width: 278px; max-width: calc(100vw - 16px); max-height: min(29rem, calc(100dvh - 16px)); overflow: auto; padding: 5px; border: 1px solid var(--dock-border); border-radius: 8px; background: var(--dock-bg); box-shadow: 0 8px 24px rgba(0,0,0,0.3); }
 .snapshot-menu button { display: block; width: 100%; min-height: 42px; padding: 9px 12px; border: 0; border-radius: 4px; background: transparent; color: var(--text-secondary); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .snapshot-menu button:hover, .snapshot-menu button:focus-visible { background: rgba(45,140,240,0.12); color: var(--lake-light); }
+.snapshot-menu .lake-tool-row { display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: center; }
+.snapshot-menu .lake-tool-tip { margin: 5px 10px 8px; color: var(--text-secondary); font-size: 11px; line-height: 1.4; }
+.snapshot-menu .lake-tool-row > [data-lake-tool] { touch-action: pan-y; }
+.snapshot-menu .lake-tool-float { text-align: center; font-size: 17px; padding-inline: 0; touch-action: none; }
+.snapshot-menu .lake-tool-float[aria-checked="true"] { color: var(--lake-light); background: rgba(45,140,240,0.18); }
 .source-menu { position: fixed; z-index: 100; width: 360px; max-width: calc(100vw - 16px); max-height: min(460px, 55vh); overflow: auto; padding: 8px; border: 1px solid var(--dock-border); border-radius: 8px; background: var(--dock-bg); scrollbar-width: thin; scrollbar-color: #355773 transparent; }
 .source-menu label { display: flex; gap: 8px; align-items: center; min-height: 42px; font-size: 12px; padding: 6px; color: var(--text-secondary); overflow-wrap: anywhere; }
 .source-menu input { flex-shrink: 0; }
@@ -1880,20 +1886,23 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
         <button type="button" class="quick-action-btn" onclick="openMirrorSetup()">🪞 Mirror</button>
         <button type="button" class="quick-action-btn" onclick="readMeetingCurrents()">Meeting Currents</button>
       </div>
-      <div class="snapshot-menu" id="snapshotMenu" role="menu" aria-label="Tools" hidden>
-        <button type="button" role="menuitem" onclick="closeSnapshotMenu();openLiveLakeCall()">Live Voice</button>
-        <button type="button" role="menuitem" onclick="closeSnapshotMenu();openLakeVoice({keepTide:true})">Voice by turns</button>
-        <button type="button" role="menuitem" onclick="location.assign('/action-center.html')">Action Center</button>
-        <button type="button" role="menuitem" onclick="openVisualStudio()">Visual Studio</button>
-        <button type="button" role="menuitem" onclick="location.assign('/connections.html')">Lake SOURCE</button>
-        <button type="button" role="menuitem" onclick="openProjectForTide()">Project context for this Tide</button>
-        <button role="menuitem" onclick="closeSnapshotMenu();openPostCards()" title="Aspirational prototype retained for future Studio development">📮 Post Imagery · prototype</button>
-        <button role="menuitem" onclick="exportSplitTranscriptZip()">🗜️ Transcript Splitter</button>
-        <button role="menuitem" onclick="createSnapshot('chat')" title="Export this conversation for another AI instance">📋 Chat Snapshot</button>
-        <button role="menuitem" onclick="createSnapshot('total')" title="Export this device's context for another AI instance">🗂️ Total Snapshot</button>
-        <button role="menuitem" onclick="createSnapshot('both')" title="Export both and explain this conversation's contribution">🔗 Both</button>
-        <button type="button" role="menuitem" onclick="startGuidedMode('coach')">🧭 Coach</button>
-        <button type="button" role="menuitem" onclick="startGuidedMode('lost-found')">🔎 Lost &amp; Found</button>
+      <div class="snapshot-menu" id="snapshotMenu" role="menu" aria-label="Tools" aria-describedby="lakeToolTip" hidden>
+        <p id="lakeToolTip" class="lake-tool-tip" role="presentation" hidden>Drag a pin out or tap it to keep its tool on screen.</p>
+        <button type="button" role="menuitem" data-lake-tool="live-voice" data-tool-icon="🎙️" onclick="closeSnapshotMenu();openLiveLakeCall()">Live Voice</button>
+        <button type="button" role="menuitem" data-lake-tool="voice-by-turns" data-tool-icon="🔊" onclick="closeSnapshotMenu();openLakeVoice({keepTide:true})">Voice by turns</button>
+        <button type="button" role="menuitem" data-lake-tool="action-center" data-tool-icon="✓" onclick="location.assign('/action-center.html')">Action Center</button>
+        <button type="button" role="menuitem" data-lake-tool="new-task" data-tool-icon="+" onclick="location.assign('/action-center.html?add=1')">New task</button>
+        <button type="button" role="menuitem" data-lake-tool="visual-studio" data-tool-icon="🎨" onclick="openVisualStudio()">Visual Studio</button>
+        <button type="button" role="menuitem" data-lake-tool="lake-source" data-tool-icon="🌊" onclick="location.assign('/connections.html')">Lake SOURCE</button>
+        <button type="button" role="menuitem" data-lake-tool="project-context" data-tool-icon="📁" onclick="openProjectForTide()">Project context for this Tide</button>
+        <button type="button" role="menuitem" data-lake-tool="meeting-studio" data-tool-icon="🎧" onclick="location.assign('/meeting-studio/')">Meeting Studio</button>
+        <button type="button" role="menuitem" data-lake-tool="post-imagery" data-tool-icon="📮" data-tool-label="Post Imagery (prototype)" onclick="closeSnapshotMenu();openPostCards()" title="Aspirational prototype retained for future Studio development">📮 Post Imagery · prototype</button>
+        <button type="button" role="menuitem" data-lake-tool="transcript-splitter" data-tool-icon="🗜️" data-tool-label="Transcript Splitter" onclick="exportSplitTranscriptZip()">🗜️ Transcript Splitter</button>
+        <button type="button" role="menuitem" data-lake-tool="chat-snapshot" data-tool-icon="📋" data-tool-label="Chat Snapshot" onclick="createSnapshot('chat')" title="Export this conversation for another AI instance">📋 Chat Snapshot</button>
+        <button type="button" role="menuitem" data-lake-tool="total-snapshot" data-tool-icon="🗂️" data-tool-label="Total Snapshot" onclick="createSnapshot('total')" title="Export this device's context for another AI instance">🗂️ Total Snapshot</button>
+        <button type="button" role="menuitem" data-lake-tool="both-snapshots" data-tool-icon="🔗" data-tool-label="Both snapshots" onclick="createSnapshot('both')" title="Export both and explain this conversation's contribution">🔗 Both</button>
+        <button type="button" role="menuitem" data-lake-tool="coach" data-tool-icon="🧭" data-tool-label="Coach" onclick="startGuidedMode('coach')">🧭 Coach</button>
+        <button type="button" role="menuitem" data-lake-tool="lost-and-found" data-tool-icon="🔎" data-tool-label="Lost &amp; Found" onclick="startGuidedMode('lost-found')">🔎 Lost &amp; Found</button>
       </div>
       <div class="transcript-status" id="transcriptStatus" hidden aria-live="polite"></div>
       <div id="mirrorControls" class="mirror-controls" hidden>
@@ -2676,6 +2685,7 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
 
 <!-- TOAST -->
 <div class="toast" id="toast"></div>
+<div id="lakeFloatingTools" role="region" aria-label="Floating tools" hidden></div>
 
 <script src="/guided-modes.js"></script>
 <script src="/mirror-mode.js"></script>
@@ -2684,6 +2694,7 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
 <script src="/lake-passkeys.js"></script>
 <script src="/lake-audio-session.js"></script>
 <script src="/lake-live-voice.js"></script>
+<script src="/lake-floating-tools.js"></script>
 <script src="/action-center-entry.js"></script>
 <script src="/snapshot-context.js"></script>
 <script src="/full-backup.js"></script>
@@ -2717,6 +2728,9 @@ let tideQuery = '';
 let currentSessionId  = null;
 let currentUser       = null;
 let verifiedLakeAccount = null;
+const taskShortcutPages = new Map([['tasks', '/action-center.html'], ['new-task', '/action-center.html?add=1']]);
+const pendingTaskShortcut = new URLSearchParams(location.search).get('open');
+let floatingLakeTools;
 let activeLakeCallAttachment;
 const lakeAccountEvents = typeof BroadcastChannel === 'function' ? new BroadcastChannel('lake-account') : null;
 let currentProfilePic = null;
@@ -3854,7 +3868,8 @@ document.getElementById('lakeAccountLogin').addEventListener('submit', async eve
     await lakeAccountRequest('link', {
       email: document.getElementById('loginEmail').value,
       remember: document.getElementById('loginRemember').checked,
-      surface: 'launch', packageId: stagedLakePackageId, evidenceId: stagedLakeEvidenceId
+      surface: 'launch', packageId: stagedLakePackageId, evidenceId: stagedLakeEvidenceId,
+      open: taskShortcutPages.has(pendingTaskShortcut) ? pendingTaskShortcut : undefined
     });
     setLakeLoginStatus('Check your email. Open the newest Lake sign-in link on this device in this browser profile. If your mail app opens links in a different browser, copy the link from the email and paste it into this browser’s address bar.');
   } catch (error) {
@@ -3908,6 +3923,10 @@ async function restoreLakeAccount() {
     if (user?.id && user.email) {
       const email = user.email.toLowerCase();
       verifiedLakeAccount = user.id;
+      if (taskShortcutPages.has(pendingTaskShortcut)) {
+        location.replace(taskShortcutPages.get(pendingTaskShortcut));
+        return;
+      }
       currentUser = { name: user.name || email, email, guest: false, responseLanguage: 'en-US' };
       const matchingProfile = local?.email.toLowerCase() === email ? local : null;
       let preferences = matchingProfile;
@@ -3935,7 +3954,8 @@ async function restoreLakeAccount() {
       ? 'Use a saved passkey or request a one-time email link to open in this browser.'
       : 'We’ll email you a one-time sign-in link. Open it on this device in the same browser profile.';
     setLakeLoginStatus(Object.hasOwn(messages, status) ? messages[status] :
-      stagedLakeEvidenceId ? 'Sign in to the same Lake account to open the message you selected in Connection Hub.' : signInHint);
+      stagedLakeEvidenceId ? 'Sign in to the same Lake account to open the message you selected in Connection Hub.' :
+      taskShortcutPages.has(pendingTaskShortcut) ? 'Sign in to open Action Center and access your tasks.' : signInHint);
     document.getElementById('lakeAccountLogin').hidden = false;
     resume.hidden = !local;
   } catch {
@@ -3951,6 +3971,8 @@ function doGuestLogin() {
 
 async function enterLake() {
   document.getElementById('loginScreen').classList.add('hidden');
+  document.getElementById('lakeFloatingTools').hidden = false;
+  floatingLakeTools?.refresh();
   document.getElementById('lakePasskeySettings').hidden = !verifiedLakeAccount || !lakePasskeysAvailable;
   if (verifiedLakeAccount) document.getElementById('lakeLogout').textContent = 'Sign out of The Lake';
   document.getElementById('dockUserName').textContent    = currentUser.name;
@@ -6062,6 +6084,65 @@ function closeSnapshotMenu(restoreFocus = false) {
   const button = document.getElementById('snapshotMenuButton');
   button.setAttribute('aria-expanded', 'false');
   if (restoreFocus) button.focus();
+}
+
+function initializeFloatingTools() {
+  if (!globalThis.LakeFloatingTools) return;
+  const menu = document.getElementById('snapshotMenu');
+  const launchers = Array.from(menu.querySelectorAll('[data-lake-tool]'));
+  const pinButtons = new Map();
+  const tools = launchers.map(launcher => ({
+    id: launcher.dataset.lakeTool,
+    label: launcher.dataset.toolLabel || launcher.textContent.trim(),
+    icon: launcher.dataset.toolIcon,
+    launch() {
+      closeSnapshotMenu();
+      launcher.click();
+    }
+  }));
+  const controller = LakeFloatingTools.create({
+    root: document.getElementById('lakeFloatingTools'),
+    tools,
+    storage: localStorage,
+    storageKey: () => currentUser?.guest ? 'lake_guest_floatingTools' : storageKey('floatingTools'),
+    reserved: () => Array.from(document.querySelectorAll('.ride-home-voice, .lake-live-badge:not([hidden])')),
+    onChange({ id, pinned }) {
+      const entry = pinButtons.get(id);
+      if (entry) paintPin(entry.pin, entry.label, pinned);
+      if (pinned && !menu.hidden) closeSnapshotMenu(true);
+    }
+  });
+  function paintPin(pin, label, pinned) {
+    pin.setAttribute('aria-checked', String(pinned));
+    pin.setAttribute('aria-label', `${pinned ? 'Unpin' : 'Float'} ${label}`);
+    pin.title = pinned ? `Unpin ${label}` : `Drag out or float ${label}`;
+  }
+  function dropOutsideMenu(event) {
+    const rect = menu.getBoundingClientRect();
+    return event.clientX < rect.left || event.clientX > rect.right ||
+      event.clientY < rect.top || event.clientY > rect.bottom;
+  }
+  for (const [index, launcher] of launchers.entries()) {
+    const { id, label } = tools[index];
+    const row = document.createElement('div');
+    row.className = 'lake-tool-row';
+    row.setAttribute('role', 'none');
+    const pin = document.createElement('button');
+    pin.type = 'button';
+    pin.className = 'lake-tool-float';
+    pin.dataset.lakeToolPin = id;
+    pin.setAttribute('role', 'menuitemcheckbox');
+    pin.textContent = '📌';
+    paintPin(pin, label, controller.isPinned(id));
+    pin.addEventListener('click', () => controller.toggle(id));
+    pinButtons.set(id, { pin, label });
+    launcher.replaceWith(row);
+    row.append(launcher, pin);
+    controller.bindLauncher(launcher, id, { dropAllowed: dropOutsideMenu });
+    controller.bindLauncher(pin, id, { dropAllowed: dropOutsideMenu });
+  }
+  document.getElementById('lakeToolTip').hidden = false;
+  return controller;
 }
 
 const meetingPdfTextCache = new WeakMap();
@@ -10063,6 +10144,7 @@ function setupSwipe() {
     if (Math.abs(diff) > 40 && Math.abs(diff)>Math.abs(startY-e.changedTouches[0].clientY)) goToBatch(diff > 0 ? currentBatch + 1 : currentBatch - 1);
   });
 }
+floatingLakeTools = initializeFloatingTools();
 </script>
 <script src="/library-ui.js?sync=compact"></script>
 <script src="/audio-pronunciation.js"></script>

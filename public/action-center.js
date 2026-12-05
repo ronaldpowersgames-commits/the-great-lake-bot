@@ -47,6 +47,8 @@
   let undoChanges;
   let retryChanges;
   let optimisticBase;
+  let addTaskOnArrival = new URLSearchParams(location.search).get('add') === '1';
+  if (addTaskOnArrival) $('sign-in').href = '/?open=new-task';
 
   function node(tag, content, className) {
     const element = document.createElement(tag);
@@ -135,6 +137,14 @@
       serviceStatus('');
       render();
       renderEvidence();
+      if (addTaskOnArrival) {
+        addTaskOnArrival = false;
+        const url = new URL(location.href);
+        url.searchParams.delete('add');
+        history.replaceState(history.state, '', url);
+        $('sign-in').href = '/?open=tasks';
+        openEditor();
+      }
     } catch (error) {
       if (generation !== marker) return;
       if (error.status === 401) clearAccount();

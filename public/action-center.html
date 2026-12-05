@@ -11,7 +11,7 @@
   <script defer src="/action-center-entry.js"></script>
   <script defer src="/session-store.js?visual=1"></script>
   <script defer src="/action-center-model.js"></script>
-  <script defer src="/action-center.js"></script>
+  <script defer src="/action-center.js?tasks=2"></script>
 </head>
 <body>
 <main>
@@ -26,7 +26,7 @@
   <section id="service-status" class="panel" aria-live="polite">
     <p id="service-message">Loading your account’s tasks…</p>
     <div class="controls">
-      <a href="/" id="sign-in" hidden>Open Lake sign-in</a>
+      <a href="/?open=tasks" id="sign-in" hidden>Open Lake sign-in</a>
       <button type="button" id="retry-load" hidden>Try again</button>
     </div>
   </section>

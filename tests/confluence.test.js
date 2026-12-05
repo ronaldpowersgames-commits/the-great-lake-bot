@@ -494,6 +494,31 @@ test('launch sign-in uses the shared account session and returns to the staged p
   assert.match(signedOut.headers.get('set-cookie'), /lake-access=;/);
 });
 
+test('verified launch sign-in returns to approved task entry points', async t => {
+  const { api } = await fixture(t);
+  async function requestLink(fields) {
+    const started = await api('/account/link', { session: null, body: { email: 'verified@example.com', ...fields } });
+    assert.equal(started.status, 200);
+    return started.headers.get('set-cookie').split(';')[0];
+  }
+
+  for (const [fields, expected] of [
+    [{ surface: 'launch', open: 'tasks' }, '/?account=signed-in&open=tasks'],
+    [{ surface: 'launch', open: 'new-task' }, '/?account=signed-in&open=new-task'],
+    [{ surface: 'launch', open: 'https://other.example/tasks' }, '/?account=signed-in'],
+    [{ open: 'tasks' }, '/connections.html?status=signed-in'],
+    [{ surface: 'launch', open: 'tasks', evidenceId: owner }, '/?account=signed-in#lake-evidence=' + owner]
+  ]) {
+    const cookies = await requestLink(fields);
+    const callback = await api('/account/callback?code=latest', { session: null, cookies });
+    assert.equal(callback.headers.get('location'), expected);
+  }
+
+  const cookies = await requestLink({ surface: 'launch', open: 'new-task' });
+  const failed = await api('/account/callback?code=earlier', { session: null, cookies });
+  assert.equal(failed.headers.get('location'), '/?account=sign-in-failed');
+});
+
 test('passkeys are opt-in and bind enrollment and sign-in to the current browser', async t => {
   const disabled = await fixture(t);
   assert.deepEqual((await disabled.api('/account/config')).data, { enabled:true });
