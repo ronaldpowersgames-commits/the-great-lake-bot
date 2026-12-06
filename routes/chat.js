@@ -1035,10 +1035,16 @@ Current action: ${req.body.action}.\n`
     const fileOutputDirective = freeformReply
       ? '\nDOCUMENT REQUESTS: When the user asks for a downloadable document, write the complete requested content directly in the visible reply. Use Markdown for formatted documents or the exact plain text or source format requested. The Lake provides download options for the reply. Do not claim to attach or deliver an external file.\n'
       : '';
+    const useNutshell = mood !== 'drip' && !mirror && !snapshotScope && !guided &&
+      (!req.body.action || ['meeting-currents','whole-transcript-analysis','transcript-part'].includes(req.body.action)) &&
+      !/\b(?:no (?:summary|preamble|headings?|commentary)|(?:return|output|write|give me|respond with) (?:only|exactly))\b/i.test(message);
+    const nutshellDirective = useNutshell ? `
+LONG REPLY ORDER. For a substantial analytical answer or a reply with extensive source coverage, use the exact Markdown heading "## In a nutshell" as a format marker. Follow it with one to three short sentences in the natural Lake voice. The first sentence gives the actual answer, conclusion, or recommendation and can be bold. Start a new paragraph below it for up to two short sentences explaining what changed or why it matters. If a source limitation changes the conclusion, include that qualification here. If the user asked for a score, include its number and verdict here. After this, put any required verification under "## Source coverage", then give the complete evidence, details, and reasoning in their own headings. Complete all source and identity checks before drawing conclusions. This changes the presentation order only. Use the selected language for the answer. Skip the nutshell marker for brief replies and when the user requests a specific output format or a standalone deliverable such as a downloadable document, raw data, code, or a copy-ready draft. Do not add a second recap or withhold the full answer.
+` : '';
 
     // Build final messages array for ChatGPT
     const messages = [
-      { role: "system", content: systemPrompt + summaryDirective + mirrorMode.directive(mirror) + blindDirective + debateDirective + guidedDirective + fileOutputDirective },
+      { role: "system", content: systemPrompt + summaryDirective + mirrorMode.directive(mirror) + blindDirective + debateDirective + guidedDirective + fileOutputDirective + nutshellDirective },
       ...(req.body.action==='mirror-blind' ? [] : conversationHistory.map(m => ({ role: m.role, content: m.content }))),
       { role: "user", content: userMessageContent }
     ];

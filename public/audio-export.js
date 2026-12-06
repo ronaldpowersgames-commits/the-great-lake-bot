@@ -18,6 +18,8 @@
   const limit = 4000;
   const maxLength = 40000;
   let source, request, file, fileUrl, sampleRequest, sampleUrl, keepPlaying = false;
+  let ownsMedia = false;
+  let previousAudioType;
 
   for (const [value,[label]] of Object.entries(LakeAudioPronunciation)) locale.add(new Option(label,value));
 
@@ -76,7 +78,7 @@
       if (sampleRequest === task) { sampleRequest = null; preview.disabled = false; }
     }
   };
-  samplePlayer.addEventListener('play', () => { player.pause(); stopSpeech(); });
+  samplePlayer.addEventListener('play', () => { player.pause(); releaseNativeMedia(); stopSpeech(); });
   voice.addEventListener('change',clearSample);
   locale.addEventListener('change',clearSample);
   delivery.addEventListener('change',clearSample);
@@ -113,6 +115,7 @@
 
   function clearFile() {
     player.pause();
+    releaseNativeMedia();
     player.removeAttribute('src');
     player.load();
     player.hidden = actions.hidden = restore.hidden = true;
@@ -120,14 +123,14 @@
     fileUrl = file = null;
   }
 
-  function open({ title, text, speed, parent }) {
+  function open({ title, text, speed, parent, prepare = false }) {
     text = text.trim();
     if (!text) { showToast('Choose some text to turn into audio first.'); return; }
     request?.abort();
     request = null;
     clearFile();
     clearSample();
-    source = { title, text, parent };
+    source = { title, text, parent, prepare };
     get('lakeAudioScope').textContent = title;
     speedInput.value = speed;
     try {
@@ -146,9 +149,10 @@
       ? 'This selection is too long for one audio file. Choose up to 40,000 characters using Tide excerpts.'
       : '';
     if (!dialog.open) dialog.showModal();
+    if (prepare && !make.disabled) void generateAudio();
   }
 
-  make.onclick = async () => {
+  async function generateAudio() {
     if (!source || request || source.text.length > maxLength || !speedInput.reportValidity()) return;
     clearFile();
     clearSample();
@@ -170,7 +174,8 @@
     try {
       const audio = [];
       for (const [index,text] of parts.entries()) {
-        status.textContent = multi ? 'Generating part ' + (index + 1) + ' of ' + parts.length + '…' : 'Generating audio…';
+        status.textContent = multi ? 'Generating part ' + (index + 1) + ' of ' + parts.length + '…' :
+          source.prepare ? 'Preparing the rest of this Wave in a Lake voice…' : 'Generating audio…';
         audio.push(await fetchAudio(text,settings,format,task.signal));
       }
       if (request !== task) return;
@@ -180,7 +185,8 @@
       player.hidden = actions.hidden = false;
       try { share.hidden = !(navigator.share && navigator.canShare?.({ files:[file] })); }
       catch { share.hidden = true; }
-      status.textContent = extension.toUpperCase() + ' ready · ' + settings.voice + ' · ' + settings.speed + '×';
+      status.textContent = source.prepare ? 'Ready. Tap Play in background to start.' :
+        extension.toUpperCase() + ' ready · ' + settings.voice + ' · ' + settings.speed + '×';
     } catch (error) {
       if (request === task && error.name !== 'AbortError') status.textContent = error.message;
     } finally {
@@ -189,15 +195,83 @@
         make.disabled = voice.disabled = speedInput.disabled = locale.disabled = delivery.disabled = character.disabled = preview.disabled = false;
       }
     }
+  }
+  make.onclick = generateAudio;
+
+  function seek(time) {
+    if (Number.isFinite(player.duration) && Number.isFinite(time)) {
+      player.currentTime = Math.max(0, Math.min(player.duration, time));
+    }
+  }
+
+  const mediaActions = {
+    play: () => { void player.play().catch(() => {}); },
+    pause: () => player.pause(),
+    stop: () => { player.pause(); seek(0); },
+    seekbackward: event => seek(player.currentTime - (event.seekOffset ?? 5)),
+    seekforward: event => seek(player.currentTime + (event.seekOffset ?? 5)),
+    seekto: event => seek(event.seekTime)
   };
+
+  function usePlaybackSession() {
+    if (previousAudioType !== undefined || !navigator.audioSession) return;
+    try {
+      const oldType = navigator.audioSession.type;
+      if (oldType === 'playback') return;
+      navigator.audioSession.type = 'playback';
+      previousAudioType = oldType;
+    } catch { /* Native audio remains usable without the Audio Session API. */ }
+  }
+
+  function updateNativeMedia() {
+    const media = navigator.mediaSession;
+    if (!ownsMedia || !media) return;
+    media.playbackState = player.paused ? 'paused' : 'playing';
+    if (Number.isFinite(player.duration) && player.duration > 0) {
+      try {
+        media.setPositionState?.({duration:player.duration, playbackRate:player.playbackRate,
+          position:Math.max(0, Math.min(player.duration, player.currentTime))});
+      } catch { /* Some mobile browsers expose only part of Media Session. */ }
+    }
+  }
+
+  function releaseNativeMedia() {
+    const media = navigator.mediaSession;
+    if (ownsMedia && media) {
+      for (const action of Object.keys(mediaActions)) {
+        try { media.setActionHandler(action, null); } catch { /* Unsupported action. */ }
+      }
+      media.metadata = null;
+      media.playbackState = 'none';
+      try { media.setPositionState?.(); } catch { /* Optional API. */ }
+    }
+    ownsMedia = false;
+    if (previousAudioType !== undefined) {
+      try {
+        if (navigator.audioSession?.type === 'playback') navigator.audioSession.type = previousAudioType;
+      } catch { /* A newer audio session can own the platform type. */ }
+      previousAudioType = undefined;
+    }
+  }
 
   player.addEventListener('play', () => {
     samplePlayer.pause();
     stopSpeech();
-    if (navigator.mediaSession && typeof MediaMetadata === 'function') {
-      navigator.mediaSession.metadata = new MediaMetadata({ title:'The Great Lake', artist:'Lake audio' });
+    usePlaybackSession();
+    const media = navigator.mediaSession;
+    if (media && !ownsMedia) {
+      for (const [action, handler] of Object.entries(mediaActions)) {
+        try { media.setActionHandler(action, handler); } catch { /* Unsupported action. */ }
+      }
+      if (typeof MediaMetadata === 'function') media.metadata = new MediaMetadata({ title:'The Great Lake', artist:'Lake audio' });
+      ownsMedia = true;
     }
+    updateNativeMedia();
   });
+  for (const event of ['pause','timeupdate','durationchange','ratechange','seeked']) {
+    player.addEventListener(event, updateNativeMedia);
+  }
+  player.addEventListener('ended', releaseNativeMedia);
   get('downloadLakeAudio').onclick = () => {
     if (!file) return;
     const link = document.createElement('a');
@@ -211,7 +285,9 @@
     catch (error) { if (error.name !== 'AbortError') status.textContent = 'Use Download audio to attach the file manually.'; }
   };
   get('backgroundLakeAudio').onclick = async () => {
+    if (!fileUrl) return;
     try {
+      usePlaybackSession();
       await player.play();
       if (!dialog.open) return;
       keepPlaying = true;
@@ -219,7 +295,10 @@
       source.parent?.close();
       source.parent = null;
       restore.hidden = false;
-    } catch { status.textContent = 'Press Play to start audio before switching to Background.'; }
+    } catch {
+      if (player.paused) releaseNativeMedia();
+      status.textContent = 'Press Play to start audio before switching to Background.';
+    }
   };
   restore.onclick = () => { restore.hidden = true; dialog.showModal(); };
   dialog.addEventListener('close', () => {
@@ -229,5 +308,5 @@
     clearFile();
     clearSample();
   });
-  window.LakeAudioExport = { open, pause:() => { player.pause(); samplePlayer.pause(); } };
+  window.LakeAudioExport = { open, pause:() => { player.pause(); samplePlayer.pause(); releaseNativeMedia(); } };
 })();

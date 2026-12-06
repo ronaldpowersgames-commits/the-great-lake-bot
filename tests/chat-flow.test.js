@@ -424,6 +424,56 @@ function routeContext(reply = () => 'Test reflection') {
   return { requests, handler, uploads, context, postCards };
 }
 
+test('long ordinary replies request an answer-first nutshell and preserve the full text', async () => {
+  const reflection = '## In a nutshell\nThe key blocker is ownership.\n\n## Source coverage\nOnly parts 1 and 2 were present.\n\n## Findings\nThe work was accepted without an owner.';
+  const {handler,requests} = routeContext(() => reflection);
+  let result;
+  for (const body of [
+    {message:'Analyze this exchange in depth',mood:'analytical'},
+    {message:'Find the decision across these meetings',action:'meeting-currents'},
+    {message:'Analyze the whole transcript',action:'whole-transcript-analysis'}
+  ]) {
+    await handler({body,files:[]},{json(value){result=value;},status(){return this;}});
+    const system = requests.at(-1).messages[0].content;
+    assert.match(system,/LONG REPLY ORDER[\s\S]+## In a nutshell[\s\S]+one to three short sentences[\s\S]+actual answer[\s\S]+what changed or why it matters/);
+    assert.match(system,/## Source coverage[\s\S]+complete evidence, details, and reasoning/);
+    assert.match(system,/Skip the nutshell marker for brief replies[\s\S]+raw data, code, or a copy-ready draft/);
+    assert.equal(result.reflection,reflection);
+  }
+  assert.equal(requests.length,3,'The nutshell uses the same model request as the full answer');
+
+  for (const body of [
+    {message:'Analyze this in one short line',mood:'drip'},
+    {message:'Return only valid JSON with the findings'},
+    {message:'Give me the answer with no summary'},
+    {message:'Start 3Q',action:'3q-start'},
+    {message:'Summarize the selected Tide',action:'tsummarize'},
+    {message:'Export this conversation',action:'snapshot-chat'}
+  ]) {
+    await handler({body,files:[]},{json(){},status(){return this;}});
+    assert.doesNotMatch(requests.at(-1).messages[0].content,/LONG REPLY ORDER/);
+  }
+});
+
+test('a leading nutshell stays visible while source coverage remains a disclosure', () => {
+  const formatter = script.slice(script.indexOf('function formatReflection('),script.indexOf('// RIPPLE'));
+  const formatReflection = vm.runInNewContext(formatter+'\nformatReflection', {
+    escapeHTML: value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+  });
+  const leading = '## In a nutshell\n**Ownership is unclear.**\n\nThe team made two commitments without assigning them.\n\n## Source coverage\nOnly parts 1 and 2 were present.';
+  const rendered = formatReflection(leading+'\n\n## Findings\nThe work was accepted without an owner.');
+  assert.match(rendered,/^<div class="reflection-nutshell"><strong>Ownership is unclear\.<\/strong><div class="reflection-gap"><\/div>The team made two commitments without assigning them\.<\/div>/);
+  assert.doesNotMatch(rendered,/In a nutshell/);
+  assert.match(rendered,/<details class="reflection-section"\s*><summary>Source coverage<\/summary><div[^>]*>Only parts 1 and 2 were present\.<\/div>/);
+  assert.match(rendered,/<details class="reflection-section" open><summary>Findings<\/summary>/);
+  assert.match(formatReflection(leading),/<details class="reflection-section"\s*><summary>Source coverage<\/summary>/);
+  assert.match(formatReflection(leading,true),/<details class="reflection-section" open><summary>Source coverage<\/summary>/);
+  const old = formatReflection('## Quick read\nKeep the two estimates separate.\n\n## Details\nThey cover different months.');
+  assert.doesNotMatch(old,/reflection-nutshell/);
+  assert.match(old,/<details class="reflection-section" open><summary>Details<\/summary>/);
+  assert.doesNotMatch(formatReflection('````md\n## In a nutshell\nA literal heading.\n````'),/reflection-nutshell/);
+});
+
 test('long chat replies continue after the last complete line without duplicating the document', async () => {
   const first = '# Field guide\n\nBegin with the agreed scope.\nHalf-written sentence';
   const rest = '# Field guide\n\nBegin with the agreed scope.\n\n## Next section\n\nFinish the work.';

@@ -662,7 +662,6 @@ button.welcome-prompt-half { font-family: inherit; width: 100%; }
 .speech-player[data-view="compact"] > :not(#speechPlayPause, #speechCollapse, #speechClose) { display:none; }
 .speech-player[data-view="compact"] { justify-content:flex-end; }
 .speech-player:not([data-view="compact"]) #speechCollapse { margin-left:auto; }
-#speechRestore { align-self:flex-end; margin:4px 0; }
 .speech-player.show { display:flex; flex-wrap:wrap; }
 .speech-player select { padding-inline:8px; max-width:min(15rem,100%); }
 .speech-player button,.speech-player select { border:1px solid var(--dock-border); border-radius:999px; background:rgba(45,140,240,.10); color:var(--text-primary); min-height:28px; }
@@ -1816,7 +1815,7 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
 
     <!-- SHORE DOCK -->
     <div class="shore-dock">
-      <button type="button" id="fileAudioRestore" class="quick-action-btn" hidden>♫ Show exported audio</button>
+      <button type="button" id="fileAudioRestore" class="quick-action-btn" hidden>♫ Show audio controls</button>
       <section class="adaptive-suggestions" id="adaptiveSuggestions" aria-label="Suggested next moves" hidden>
         <div class="adaptive-suggestions-head">
           <button class="adaptive-suggestions-close" onclick="toggleAdaptiveSuggestions()" aria-label="Collapse suggestions" aria-expanded="true">⌄</button>
@@ -1827,7 +1826,6 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
         </div>
         <div class="adaptive-suggestions-list" id="adaptiveSuggestionsList"></div>
       </section>
-      <button type="button" id="speechRestore" class="quick-action-btn" onclick="setSpeechView('full')" hidden>🔊 Show audio controls</button>
       <div class="speech-player" id="speechPlayer" role="region" aria-label="Read aloud controls">
         <button type="button" id="speechPrevious" onclick="speechSkipMessage(-1)" aria-label="Previous Wave message" title="Previous Wave message">⏮</button>
         <button type="button" data-speech-jump="-5" aria-label="Back about five seconds. Hold to temporarily slow down." title="Tap: back ≈5s · While held: −0.25× · Tap then hold: −0.50×">−5s</button>
@@ -1841,7 +1839,7 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
         <button type="button" onclick="previewLakeVoice()">Sample</button>
         <select id="speechRate" onchange="speechSetRate(this.value)" aria-label="Reading speed"><option value="0.6">0.6×</option><option value="0.75">0.75×</option><option value="0.85">0.85×</option><option value="0.95">0.95×</option><option value="1" selected>1×</option><option value="1.05">1.05×</option><option value="1.15">1.15×</option><option value="1.25">1.25×</option><option value="1.35">1.35×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2">2×</option></select>
         <button type="button" id="speechCollapse" onclick="toggleSpeechView()" aria-label="Collapse audio player" title="Collapse audio player">⌄</button>
-        <button type="button" onclick="setSpeechView('background')" title="Hide controls and keep playing">Background</button>
+        <button type="button" onclick="prepareBackgroundReading()" title="Generate a Lake audio track for lock-screen playback">Background audio</button>
         <button type="button" id="speechClose" onclick="stopSpeech()" aria-label="Stop and close audio player" title="Stop and close audio player">×</button>
       </div>
       <div class="files-preview-container" id="filesPreviewContainer"></div>
@@ -7928,12 +7926,19 @@ function formatReflection(text,expandAll=false) {
   }
   const emptyWaves=section=>/^\s*(?:🌊\s*)?(?:W\d+\s*[—–-]\s*)?(?:Six\s+)?Next Waves\s*[:.]?$/i.test(section.heading) &&
     !section.body.some(line=>line.trim() && !/^[-*_]{3,}$/.test(line.trim()));
-  const visibleSections=sections.filter(section=>!emptyWaves(section));
-  if(visibleSections.length<2 && visibleSections.length===sections.length)return formatReflectionInline(text);
-  if(!visibleSections.length)return formatReflectionInline(lead.join('\n'));
+  const first=sections[0];
+  const nutshell=!lead.some(line=>line.trim()) && /^In a nutshell\s*[:.]?$/i.test(first?.heading || '') &&
+    first.body.some(line=>line.trim()) ? first : null;
+  const visibleSections=sections.filter(section=>section!==nutshell && !emptyWaves(section));
+  if(!nutshell && visibleSections.length<2 && visibleSections.length===sections.length)return formatReflectionInline(text);
   let html=formatReflectionInline(lead.join('\n'));
+  if(nutshell){
+    html+=`<div class="reflection-nutshell">${formatReflectionInline(nutshell.body.join('\n').trim())}</div>`;
+  }
+  if(!visibleSections.length)return html;
+  const defaultOpen=nutshell ? visibleSections.findLastIndex(section=>!/^Source coverage\s*[:.]?$/i.test(section.heading)) : visibleSections.length-1;
   html+='<div class="reflection-sections"><div class="reflection-hint">Tap a headline to open its section. Double-tap the message to open or close all sections.</div>';
-  visibleSections.forEach((section,index)=>{html+=`<details class="reflection-section" ${expandAll || index===visibleSections.length-1 ? 'open' : ''}><summary>${formatReflectionInline(section.heading)}</summary><div class="reflection-section-body">${formatReflectionInline(section.body.join('\n').trim())}</div></details>`;});
+  visibleSections.forEach((section,index)=>{html+=`<details class="reflection-section" ${expandAll || index===defaultOpen ? 'open' : ''}><summary>${formatReflectionInline(section.heading)}</summary><div class="reflection-section-body">${formatReflectionInline(section.body.join('\n').trim())}</div></details>`;});
   return html+'</div>';
 }
 function formatReflectionInline(text) {
@@ -9015,7 +9020,6 @@ const speechState={wave:null,waves:[],chunks:[],index:0,offset:0,rate:1,holdRate
 let speechStartTimer;
 let speechVoiceRequest=0;
 let readingProgress=null;
-let speechOwnsMediaSession=false;
 globalThis.pendingReplySource=null;globalThis.pendingBranchSource=null;
 
 function canonicalMessageText(waveEl){return String(waveEl?._lakeMessageContent||waveEl?.querySelector('.wave-bubble')?.innerText||'').trim();}
@@ -9139,36 +9143,19 @@ function setSpeechView(view){
 function toggleSpeechView(){
   setSpeechView(speechState.view==='compact'?'full':'compact');
 }
-const speechMediaActions={
-  play:()=>{if(!speechState.playing)speechPlayPause();},
-  pause:()=>{if(speechState.playing)speechPlayPause();},
-  stop:()=>stopSpeech(),
-  previoustrack:()=>speechSkipMessage(-1),
-  nexttrack:()=>speechSkipMessage(1),
-  seekbackward:event=>speechJump(-(event.seekOffset || 5)),
-  seekforward:event=>speechJump(event.seekOffset || 5)
-};
-function syncSpeechMediaSession(){
-  const media=navigator.mediaSession;
-  if(!media)return;
-  const active=speechState.view==='background' && speechState.chunks.length>0;
-  if(!active && !speechOwnsMediaSession)return;
-  if(active!==speechOwnsMediaSession){
-    for(const [action,handler] of Object.entries(speechMediaActions)){
-      try{media.setActionHandler(action,active?handler:null);}catch{}
-    }
-    if(typeof MediaMetadata==='function')media.metadata=active?new MediaMetadata({title:'The Great Lake',artist:'Reading a Tide'}):null;
-    speechOwnsMediaSession=active;
-  }
-  media.playbackState=active?(speechState.playing?'playing':'paused'):'none';
+function prepareBackgroundReading(){
+  if(!window.LakeAudioExport || !speechState.chunks.length)return;
+  if(speechState.playing)speechPlayPause();
+  const [current,...rest]=speechState.chunks.slice(speechState.index);
+  const text=[current.slice(speechState.offset),...rest].join('\n\n');
+  window.LakeAudioExport.open({title:'Current Wave',text,speed:speechState.rate,prepare:true});
 }
 function updateSpeechPlayer(){
   const player=document.getElementById('speechPlayer'),button=document.getElementById('speechPlayPause'),progress=document.getElementById('speechProgress'),status=document.getElementById('speechStatus');
   if(!player)return;
   const hasAudio=Boolean(speechState.chunks.length);
   player.dataset.view=speechState.view;
-  player.classList.toggle('show',hasAudio && speechState.view!=='background');
-  document.getElementById('speechRestore').hidden=!hasAudio || speechState.view!=='background';
+  player.classList.toggle('show',hasAudio);
   const collapse=document.getElementById('speechCollapse');
   const compact=speechState.view==='compact';
   collapse.textContent=compact?'⌃':'⌄';
@@ -9182,7 +9169,6 @@ function updateSpeechPlayer(){
   const messageIndex=speechState.waves.indexOf(speechState.wave);
   document.getElementById('speechPrevious').disabled=messageIndex<1;
   document.getElementById('speechNext').disabled=messageIndex<0 || messageIndex>=speechState.waves.length-1;
-  syncSpeechMediaSession();
 }
 function cancelReadingUtterance(){
   clearTimeout(speechStartTimer);
@@ -9239,7 +9225,7 @@ async function speakCurrentChunk(){
   };
   const checkStall=()=>{
     // Device suspension can delay both timer and speech callbacks.
-    if(document.hidden && speechState.view==='background'){
+    if(document.hidden){
       speechStartTimer=setTimeout(checkStall,5000);
       return;
     }
@@ -9298,7 +9284,10 @@ function speakText(text,btn){
 }
 function speechPlayPause(){
   if(!speechState.chunks.length)return;
-  if(!speechState.playing)return speakCurrentChunk();
+  if(!speechState.playing){
+    window.LakeAudioExport?.pause();
+    return speakCurrentChunk();
+  }
   checkpointReading();
   cancelReadingUtterance();
   speechState.playing=false;
@@ -9341,7 +9330,7 @@ async function playChordProgression(progression,button){
   }
 }
 function closeInlineSpeech(){
-  if(speechState.view!=='background' && speechState.chunks.length)stopSpeech();
+  if(speechState.chunks.length)stopSpeech();
 }
 function stopSpeech(clear=true){cancelReadingUtterance();speechState.wave?.classList.remove('speaking');speechState.playing=false;speechState.paused=false;speechState.offset=0;if(clear){speechState.view="full";speechState.chunks=[];speechState.index=0;speechState.wave=null;speechState.waves=[];}updateSpeechPlayer();}
 function speechSkipMessage(direction){
@@ -10291,6 +10280,6 @@ floatingLakeTools = initializeFloatingTools();
 </script>
 <script src="/library-ui.js?sync=compact"></script>
 <script src="/audio-pronunciation.js"></script>
-<script src="/audio-export.js"></script>
+<script src="/audio-export.js?v=background-reader"></script>
 </body>
 </html>
