@@ -195,6 +195,7 @@
       const result = plan(local, remote.entries, base, choices);
       conflicts = result.conflicts;
       if (conflicts.length && !result.decisions.length) return;
+      const runId = crypto.randomUUID();
       const next = { ...remote.entries };
       const edits = new Map();
       const downloads = new Map();
@@ -205,7 +206,7 @@
         if (paused || !canSync()) return false;
         const edit = { previous, next: value };
         if (applyTide && id.startsWith('tide:')) {
-          await applyTide(id, edit, hash);
+          await applyTide(id, edit, hash, runId);
           updatedTides.add(id);
         } else edits.set(id, edit);
         return true;
@@ -242,7 +243,7 @@
         enabled = true;
         activationFailure = undefined;
       }
-      if (edits.size) await apply(edits);
+      if (edits.size) await apply(edits, runId);
       const synced = Object.fromEntries(Object.entries(next).map(([id, ref]) => [id, ref?.hash ?? null]));
       for (const { id } of conflicts) {
         if (Object.hasOwn(base, id)) synced[id] = base[id];

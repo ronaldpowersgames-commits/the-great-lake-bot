@@ -530,11 +530,104 @@
   function getSyncBase(key) { return transact([key, 'sync-base'], undefined, 'readonly'); }
   function saveSyncBase(key, base, generation) { return transact([key, 'sync-base'], base, 'readwrite', generation); }
 
-  async function applyTideSync(key, id, edit, baseKey, remoteHash, expectedGeneration) {
+  const recentSyncRecoveryRuns = 5;
+  const syncRecoveryIndexKey = baseKey => [baseKey, 'sync-recovery-index'];
+  const syncRecoveryTideKey = (baseKey, runId, tideId) => [baseKey, 'sync-recovery-tide', runId, tideId];
+
+  function assertSyncRecoveryScope(key, baseKey) {
+    const prefix = key + ':';
+    if (typeof baseKey !== 'string' || !baseKey.startsWith(prefix) ||
+        !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(baseKey.slice(prefix.length))) {
+      throw new Error('Tide recovery belongs to a different Lake account.');
+    }
+  }
+
+  function retainSyncRecovery(store, { baseKey, runId }, beforeImages, abort) {
+    if (!runId || !beforeImages.length) return;
+    const indexKey = syncRecoveryIndexKey(baseKey);
+    const request = store.get(indexKey);
+    request.onsuccess = () => {
+      try {
+        const index = request.result || [];
+        const run = index.find(item => item.id === runId) || {id: runId, createdAt: new Date().toISOString(), tides: []};
+        const retainedIds = new Set(run.tides.map(item => item.id));
+        // Keep the first version seen for each Tide within this run.
+        const additions = beforeImages.filter(({ tide }) => !retainedIds.has(tide.id));
+        if (!additions.length) return;
+        const runs = [run, ...index.filter(item => item.id !== runId)];
+        for (const expired of runs.splice(recentSyncRecoveryRuns)) {
+          for (const tide of expired.tides) store.delete(syncRecoveryTideKey(baseKey, expired.id, tide.id));
+        }
+        for (const { tide, action } of additions) {
+          store.put(tide, syncRecoveryTideKey(baseKey, runId, tide.id));
+          run.tides.push({id: tide.id, name: typeof tide.name === 'string' ? tide.name.slice(0, 160) : '',
+            time: typeof tide.time === 'string' ? tide.time.slice(0, 64) : '', action});
+        }
+        store.put(runs, indexKey);
+      } catch (error) { abort(error); }
+    };
+  }
+
+  async function listSyncRecovery(baseKey) {
+    return await getRecord(syncRecoveryIndexKey(baseKey)) || [];
+  }
+
+  async function readSyncRecoveryTide(baseKey, runId, tideId) {
+    return await getRecord(syncRecoveryTideKey(baseKey, runId, tideId)) || null;
+  }
+
+  async function restoreSyncRecoveryTide(key, baseKey, runId, tideId, expectedGeneration) {
+    assertSyncRecoveryScope(key, baseKey);
+    await (writes.get(key) || Promise.resolve()).catch(() => {});
+    const transaction = await startTransaction('readwrite');
+    if (expectedGeneration !== undefined && expectedGeneration !== storageGeneration) {
+      transaction.abort();
+      throw new Error('Browser storage was reset. Reopen Tide recovery and try again.');
+    }
+    return new Promise((resolve, reject) => {
+      const store = transaction.objectStore('accounts');
+      const header = store.get(key);
+      const snapshot = store.get(syncRecoveryTideKey(baseKey, runId, tideId));
+      let pending = 2;
+      let copy, ids, failure;
+      function restore() {
+        if (--pending) return;
+        try {
+          const stored = snapshot.result;
+          if (!stored || stored.id !== tideId || !Array.isArray(stored.history) || isTideOverview(stored)) {
+            throw new Error('This recovery copy is no longer available.');
+          }
+          if (header.result && !Array.isArray(header.result.tideIds)) {
+            throw new Error('Saved Tides changed. Reopen Tide recovery and try again.');
+          }
+          const tideName = typeof stored.name === 'string' ? stored.name.trim() : '';
+          copy = {...stored, id: 'session_recovered_' + crypto.randomUUID(), time: new Date().toISOString(),
+            name: tideName ? tideName + ' (recovered)' : 'Recovered Tide', nameSource: 'manual'};
+          delete copy.portableImportId;
+          ids = [copy.id, ...(header.result?.tideIds || [])];
+          store.add(copy, tideKey(key, copy.id));
+          store.put({tideIds: ids}, key);
+        } catch (error) {
+          failure = error;
+          transaction.abort();
+        }
+      }
+      header.onsuccess = snapshot.onsuccess = restore;
+      transaction.oncomplete = () => {
+        mirrorTideChanges(key, ids, [toTideOverview(copy)]);
+        document.dispatchEvent(new Event('lake-data-saved'));
+        resolve({id: copy.id, name: copy.name});
+      };
+      transaction.onabort = () => reject(failure || transaction.error || new Error('Recovery copy was not saved.'));
+    });
+  }
+
+  async function applyTideSync(key, id, edit, baseKey, remoteHash, expectedGeneration, runId) {
     const next = edit.next === null ? null : JSON.parse(edit.next);
     if (edit.next !== null && (!next || next.id !== id || !Array.isArray(next.history) || isTideOverview(next))) {
       throw new Error('A synced Tide was invalid. Your local data was kept.');
     }
+    if (runId) assertSyncRecoveryScope(key, baseKey);
     const transaction = await startTransaction('readwrite');
     if (expectedGeneration !== undefined && expectedGeneration !== storageGeneration) {
       transaction.abort();
@@ -549,6 +642,7 @@
       const checkpoint = store.get(checkpointKey);
       let pending = 3;
       let ids, failure;
+      const abort = error => { failure = error; transaction.abort(); };
       function apply() {
         if (--pending) return;
         try {
@@ -558,6 +652,9 @@
           }
           const original = previous.result === undefined ? null : JSON.stringify(previous.result);
           if (original !== edit.previous) throw new Error('This device changed during sync. Changes will retry automatically.');
+          if (original !== null && original !== edit.next) {
+            retainSyncRecovery(store, {baseKey, runId}, [{tide: previous.result, action: next === null ? 'deleted' : 'replaced'}], abort);
+          }
           ids = header.result?.tideIds || [];
           if (next === null) {
             store.delete(recordKey);
@@ -573,10 +670,7 @@
             }
           }
           store.put({...(checkpoint.result || {}), ['tide:' + id]:remoteHash},checkpointKey);
-        } catch (error) {
-          failure = error;
-          transaction.abort();
-        }
+        } catch (error) { abort(error); }
       }
       header.onsuccess = previous.onsuccess = checkpoint.onsuccess = apply;
       transaction.oncomplete = () => {
@@ -658,16 +752,22 @@
     });
   }
 
-  async function applySync(key, foldersKey, changes, crewMemoryKey) {
+  async function applySync(key, foldersKey, changes, crewMemoryKey, recovery = {}) {
+    if (recovery.runId) assertSyncRecoveryScope(key, recovery.baseKey);
     const tx = await startTransaction('readwrite');
+    if (recovery.expectedGeneration !== undefined && recovery.expectedGeneration !== storageGeneration) {
+      tx.abort();
+      throw new Error('Browser storage was reset during sync. Sync will retry with fresh data.');
+    }
     return new Promise((resolve, reject) => {
       const store = tx.objectStore('accounts');
       const mirrors = new Map();
       let failure, previousCrewCopy;
-      const changed = () => {
-        failure = new Error('This device changed during sync. Changes will retry automatically.');
+      const abort = error => {
+        failure = error;
         tx.abort();
       };
+      const changed = () => abort(new Error('This device changed during sync. Changes will retry automatically.'));
       for (const [id, edit] of changes) {
         if (id === 'value:crewMemoryV1' && crewMemoryKey) {
           const recordKey = crewMemoryRecordKey(crewMemoryKey);
@@ -700,17 +800,25 @@
       }
       const tides = [...changes].filter(([id]) => id.startsWith('tide:'));
       if (tides.length) readCollection(store, key, (stored, previousIds) => {
-        const items = new Map((stored || []).map(item => [item.id, item]));
-        for (const [ref, edit] of tides) {
-          const id = ref.slice(5);
-          const original = items.has(id) ? JSON.stringify(items.get(id)) : null;
-          if (original !== edit.previous) return changed();
-          if (edit.next === null) items.delete(id);
-          else items.set(id, JSON.parse(edit.next));
-        }
-        const next = [...items.values()].sort((a, b) => String(b.time).localeCompare(String(a.time)));
-        putTides(store, key, next, previousIds, new Set(tides.map(([id]) => id.slice(5))));
-        mirrors.set(key, next);
+        try {
+          const items = new Map((stored || []).map(item => [item.id, item]));
+          const beforeImages = [];
+          for (const [ref, edit] of tides) {
+            const id = ref.slice(5);
+            const prior = items.get(id);
+            const original = prior ? JSON.stringify(prior) : null;
+            if (original !== edit.previous) return changed();
+            if (prior && original !== edit.next) {
+              beforeImages.push({tide: prior, action: edit.next === null ? 'deleted' : 'replaced'});
+            }
+            if (edit.next === null) items.delete(id);
+            else items.set(id, JSON.parse(edit.next));
+          }
+          retainSyncRecovery(store, recovery, beforeImages, abort);
+          const next = [...items.values()].sort((a, b) => String(b.time).localeCompare(String(a.time)));
+          putTides(store, key, next, previousIds, new Set(tides.map(([id]) => id.slice(5))));
+          mirrors.set(key, next);
+        } catch (error) { abort(error); }
       });
       tx.oncomplete = () => {
         removeMigratedCrewMemory(crewMemoryKey, previousCrewCopy);
@@ -740,5 +848,6 @@
 
   window.LakeSessionStore = { read, write, upsert, readTideIds, readTide, readTideOverview, toTideOverview, isTideOverview,
     portableImport, mergeBackup, stagePackage, takePackage, getStorageGeneration, getSyncBase, saveSyncBase,
+    listSyncRecovery, readSyncRecoveryTide, restoreSyncRecoveryTide,
     readCrewMemory, updateCrewMemory, applySync, applyTideSync, visualWorkspace };
 })();

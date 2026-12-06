@@ -5,6 +5,8 @@ const pronunciation = require('../public/audio-pronunciation');
 
 const router = express.Router();
 const voices = new Set(['alloy','ash','ballad','coral','echo','fable','onyx','nova','sage','shimmer','verse','marin','cedar']);
+const ukrainianWoman = 'ukrainian-woman';
+const ukrainianAccent = 'Speak in a warm, natural adult woman’s voice. Read English with a natural Ukrainian accent, and read Ukrainian with native Ukrainian pronunciation and natural word stress. For other languages, follow the language of the text. Keep the accent conversational and unexaggerated.';
 const deliveries = {
   natural: '',
   lake: 'Speak warmly and conversationally with the quiet confidence of an understated spy-thriller narrator. Sound calm and perceptive, with an unhurried cadence, a slightly weathered storyteller quality, and a trace of dry humor.'
@@ -26,8 +28,9 @@ let client;
 router.post('/', limiter, async (req, res) => {
   res.set('Cache-Control', 'no-store');
   const { text, voice, speed, format, locale = 'auto', delivery = 'natural', character = 'default' } = req.body || {};
+  const isUkrainianWoman = voice === ukrainianWoman;
   if (typeof text !== 'string' || !text.trim() || text.length > 4000 ||
-      !voices.has(voice) || !Number.isFinite(speed) || speed < .25 || speed > 3 ||
+      !(isUkrainianWoman || voices.has(voice)) || !Number.isFinite(speed) || speed < .25 || speed > 3 ||
       !['mp3','pcm'].includes(format)) {
     return res.status(400).json({ error:'Choose a voice and speed, and include up to 4,000 characters per audio segment.' });
   }
@@ -45,11 +48,11 @@ router.post('/', limiter, async (req, res) => {
     const accent = locale === 'auto'
       ? (delivery === 'lake' ? 'Give the pronunciation a light, authentic Ukrainian inflection where appropriate. Keep it subtle.' : '')
       : 'Use ' + pronunciation[locale][0].replace(' · ', ' from ') + ' pronunciation where appropriate.';
-    const style = [deliveries[delivery], characters[character], accent].filter(Boolean).join(' ');
+    const style = [deliveries[delivery], ...(isUkrainianWoman ? [ukrainianAccent] : [characters[character], accent])].filter(Boolean).join(' ');
     const result = await client.audio.speech.create({
       model:process.env.LAKE_AUDIO_MODEL || 'gpt-4o-mini-tts',
       input:text,
-      voice,
+      voice:isUkrainianWoman ? 'marin' : voice,
       speed,
       ...(style && { instructions:style + ' Read the input as written. Do not translate it or add words.' }),
       response_format:format

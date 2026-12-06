@@ -17,10 +17,17 @@
   const restore = get('fileAudioRestore');
   const limit = 4000;
   const maxLength = 40000;
+  const ukrainianWoman = 'ukrainian-woman';
+  const accentHint = document.createElement('p');
+  accentHint.id = 'lakeAudioVoicePresetHint';
+  accentHint.textContent = 'AI-generated voice with Ukrainian-accented English and native Ukrainian pronunciation. The text stays in its original language.';
+  accentHint.hidden = true;
   let source, request, file, fileUrl, sampleRequest, sampleUrl, keepPlaying = false;
   let ownsMedia = false;
   let previousAudioType;
 
+  voice.add(new Option('Ukrainian woman · AI voice',ukrainianWoman),1);
+  voice.closest('label').after(accentHint);
   for (const [value,[label]] of Object.entries(LakeAudioPronunciation)) locale.add(new Option(label,value));
 
   async function fetchAudio(text, settings, format, signal) {
@@ -36,6 +43,14 @@
 
   function audioSettings() {
     return { voice:voice.value, speed:Number(speedInput.value), locale:locale.value, delivery:delivery.value, character:character.value };
+  }
+
+  function updateVoiceControls() {
+    const preset = voice.value === ukrainianWoman;
+    locale.disabled = character.disabled = preset || Boolean(request);
+    accentHint.hidden = !preset;
+    if (preset) voice.setAttribute('aria-describedby',accentHint.id);
+    else voice.removeAttribute('aria-describedby');
   }
 
   function clearSample() {
@@ -63,7 +78,9 @@
     preview.disabled = true;
     sampleStatus.textContent = 'Preparing a voice sample…';
     try {
-      const sampleText=LakeAudioPronunciation[locale.value][1];
+      const sampleText=voice.value === ukrainianWoman
+        ? 'Take a breath and get comfortable. Доброго вечора. Як минув твій день?'
+        : LakeAudioPronunciation[locale.value][1];
       const bytes=await fetchAudio(sampleText,audioSettings(),'mp3',task.signal);
       if (sampleRequest !== task) return;
       sampleUrl = URL.createObjectURL(new Blob([bytes], { type:'audio/mpeg' }));
@@ -79,7 +96,11 @@
     }
   };
   samplePlayer.addEventListener('play', () => { player.pause(); releaseNativeMedia(); stopSpeech(); });
-  voice.addEventListener('change',clearSample);
+  voice.addEventListener('change',() => {
+    try { localStorage.setItem(storageKey('exportAudioVoice'),voice.value); } catch { /* The picker still works without saved preferences. */ }
+    updateVoiceControls();
+    clearSample();
+  });
   locale.addEventListener('change',clearSample);
   delivery.addEventListener('change',clearSample);
   character.addEventListener('change',clearSample);
@@ -144,7 +165,8 @@
     if (!delivery.value) delivery.value = 'lake';
     if (!character.value) character.value = 'feminine';
     make.disabled = text.length > maxLength;
-    voice.disabled = speedInput.disabled = locale.disabled = delivery.disabled = character.disabled = false;
+    voice.disabled = speedInput.disabled = delivery.disabled = false;
+    updateVoiceControls();
     status.textContent = make.disabled
       ? 'This selection is too long for one audio file. Choose up to 40,000 characters using Tide excerpts.'
       : '';
@@ -170,7 +192,8 @@
       localStorage.setItem(storageKey('exportAudioDelivery'), settings.delivery);
       localStorage.setItem(storageKey('exportAudioCharacter'), settings.character);
     } catch {}
-    make.disabled = voice.disabled = speedInput.disabled = locale.disabled = delivery.disabled = character.disabled = preview.disabled = true;
+    make.disabled = voice.disabled = speedInput.disabled = delivery.disabled = preview.disabled = true;
+    updateVoiceControls();
     try {
       const audio = [];
       for (const [index,text] of parts.entries()) {
@@ -186,13 +209,14 @@
       try { share.hidden = !(navigator.share && navigator.canShare?.({ files:[file] })); }
       catch { share.hidden = true; }
       status.textContent = source.prepare ? 'Ready. Tap Play in background to start.' :
-        extension.toUpperCase() + ' ready · ' + settings.voice + ' · ' + settings.speed + '×';
+        extension.toUpperCase() + ' ready · ' + (settings.voice === ukrainianWoman ? 'Ukrainian woman' : settings.voice) + ' · ' + settings.speed + '×';
     } catch (error) {
       if (request === task && error.name !== 'AbortError') status.textContent = error.message;
     } finally {
       if (request === task) {
         request = null;
-        make.disabled = voice.disabled = speedInput.disabled = locale.disabled = delivery.disabled = character.disabled = preview.disabled = false;
+        make.disabled = voice.disabled = speedInput.disabled = delivery.disabled = preview.disabled = false;
+        updateVoiceControls();
       }
     }
   }

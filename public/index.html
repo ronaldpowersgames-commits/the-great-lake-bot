@@ -1554,6 +1554,8 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
 .post-editor-refinements button,.post-editor-platforms button,.post-editor-nav button{white-space:nowrap}
 #postCardEditor menu,#shareWaveDialog menu{flex-wrap:wrap}
 #shareWaveText{white-space:pre-wrap;overflow-wrap:anywhere;max-height:55dvh;overflow:auto;font:inherit}
+#accountSyncRecoveryPreviewText{white-space:pre-wrap;overflow-wrap:anywhere;max-height:48dvh;overflow:auto;font:inherit}
+#accountSyncRecoveryPreview menu{grid-template-columns:minmax(0,1fr)}
 #documentExportDialog menu{grid-template-columns:repeat(2,minmax(0,1fr))}
 #documentExportDialog menu button:last-child{grid-column:2;justify-self:end}
 #documentExportStatus:empty{display:none}
@@ -2097,6 +2099,11 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
       <button class="depths-option backup-export" id="accountSyncRun" type="button">Turn on account sync</button>
       <button class="depths-option" id="accountSyncPause" type="button" hidden>Pause on this device</button>
       <div id="accountSyncConflicts"></div>
+      <details class="portable-disclosure" id="accountSyncRecovery">
+        <summary><span class="portable-disclosure-label">Sync recovery</span></summary>
+        <p class="mode-continuity">Find earlier Tide versions from the last five syncs that replaced or removed Tides on this device.</p>
+        <div id="accountSyncRecoveryList"></div>
+      </details>
     </section>
     <div class="depths-section">
       <h4>💾 Backup &amp; Transfer</h4>
@@ -2266,6 +2273,13 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
   </div>
 </div>
 
+<dialog class="lake-share-dialog" id="accountSyncRecoveryPreview" aria-labelledby="accountSyncRecoveryTitle">
+  <form method="dialog"><h2 id="accountSyncRecoveryTitle">Earlier Tide version</h2><button type="submit">Close</button></form>
+  <p class="mode-continuity" id="accountSyncRecoveryPreviewStatus" role="status"></p>
+  <pre id="accountSyncRecoveryPreviewText" tabindex="0" aria-label="Earlier Tide messages" hidden></pre>
+  <p class="mode-continuity">A recovered copy can sync as a separate Tide when account sync is on.</p>
+  <menu><button type="button" id="accountSyncRecoveryRestore" disabled>Restore as new Tide</button></menu>
+</dialog>
 <!-- HELP MODAL -->
 <dialog class="lake-share-dialog" id="memoryCabin" aria-labelledby="memoryCabinTitle">
   <form method="dialog"><h2 id="memoryCabinTitle">Captain’s Cabin</h2><button>Close</button></form>
@@ -2690,8 +2704,8 @@ body.dock-resizing { user-select: none; cursor: row-resize; }
 
 <script src="/guided-modes.js?v=3q"></script>
 <script src="/mirror-mode.js"></script>
-<script src="/session-store.js?sync=compact"></script>
-<script src="/lake-sync.js?sync=account-transfer-retry"></script>
+<script src="/session-store.js?sync=recovery"></script>
+<script src="/lake-sync.js?sync=recovery"></script>
 <script src="/lake-passkeys.js"></script>
 <script src="/lake-audio-session.js"></script>
 <script src="/lake-live-voice.js"></script>
@@ -4037,9 +4051,11 @@ function startAccountSync() {
   const run = document.getElementById('accountSyncRun');
   const pause = document.getElementById('accountSyncPause');
   const conflicts = document.getElementById('accountSyncConflicts');
+  const refreshRecovery = bindSyncRecovery(owner, tideKey, baseKey);
   let prepared = false;
   let timer;
   let syncStorageGeneration;
+  let recoveryChanged = false;
   const canSync = () => verifiedLakeAccount === owner && navigator.onLine && !waveInFlight && !crewWrites &&
     !crewEditor.classList.contains('show') && !document.getElementById('memoryCabin').open;
 
@@ -4055,9 +4071,10 @@ function startAccountSync() {
     getBase: () => LakeSessionStore.getSyncBase(baseKey),
     saveBase: base => LakeSessionStore.saveSyncBase(baseKey, base, syncStorageGeneration),
     ...(useCompactLakeHistory ? {
-      async applyTide(ref, edit, hash) {
+      async applyTide(ref, edit, hash, runId) {
         if (!canSync()) throw new Error('This device changed during sync. Changes will retry automatically.');
-        await LakeSessionStore.applyTideSync(tideKey, ref.slice(5), edit, baseKey, hash, syncStorageGeneration);
+        await LakeSessionStore.applyTideSync(tideKey, ref.slice(5), edit, baseKey, hash, syncStorageGeneration, runId);
+        if (edit.previous !== null && edit.previous !== edit.next) recoveryChanged = true;
       },
       refreshTides: changed => verifiedLakeAccount === owner && refreshTideOverview(tideKey, changed)
     } : {}),
@@ -4091,7 +4108,7 @@ function startAccountSync() {
       }
       return result;
     },
-    async apply(edits) {
+    async apply(edits, runId) {
       const stored = [...edits].filter(([id]) => values.has(id));
       if (!canSync() || stored.some(([id, edit]) => localStorage.getItem(values.get(id)) !== edit.previous)) {
         throw new Error('This device changed during sync. Changes will retry automatically.');
@@ -4112,7 +4129,8 @@ function startAccountSync() {
           throw new Error('A synced item was invalid. Your local data was kept.');
         }
       }
-      await LakeSessionStore.applySync(tideKey, foldersKey, edits, crewKey);
+      await LakeSessionStore.applySync(tideKey, foldersKey, edits, crewKey, {baseKey, runId, expectedGeneration:syncStorageGeneration});
+      if ([...edits].some(([id, edit]) => id.startsWith('tide:') && edit.previous !== null && edit.previous !== edit.next)) recoveryChanged = true;
       for (const [id, edit] of stored) {
         const key = values.get(id);
         if (localStorage.getItem(key) !== edit.previous) throw new Error('A preference changed during sync. Changes will retry automatically.');
@@ -4152,6 +4170,10 @@ function startAccountSync() {
       renderTides();
     },
     report(state) {
+      if (!state.busy && recoveryChanged) {
+        recoveryChanged = false;
+        void refreshRecovery();
+      }
       run.textContent = state.enabled ? 'Sync now' : 'Turn on account sync';
       run.disabled = state.busy || state.paused || !state.ready;
       pause.hidden = !state.enabled && !state.paused;
@@ -4216,6 +4238,122 @@ function startAccountSync() {
   setInterval(() => { if (!document.hidden) void controller.sync(); }, 45000);
   if (localStorage.getItem(pauseKey) === '1') { void ensureLakeSelf(); controller.pause(true); }
   else void controller.sync();
+}
+
+function bindSyncRecovery(owner, tideKey, baseKey) {
+  const disclosure = document.getElementById('accountSyncRecovery');
+  const list = document.getElementById('accountSyncRecoveryList');
+  const dialog = document.getElementById('accountSyncRecoveryPreview');
+  const title = document.getElementById('accountSyncRecoveryTitle');
+  const status = document.getElementById('accountSyncRecoveryPreviewStatus');
+  const preview = document.getElementById('accountSyncRecoveryPreviewText');
+  const restore = document.getElementById('accountSyncRecoveryRestore');
+  const isCurrent = () => verifiedLakeAccount === owner && storageKey('sessions') === tideKey;
+  let listRequest = 0;
+  let previewRequest = 0;
+  let selection;
+
+  async function openPreview(runId, tide) {
+    if (!isCurrent()) return;
+    const request = ++previewRequest;
+    selection = null;
+    restore.disabled = true;
+    title.textContent = tide.name || 'Earlier Tide version';
+    status.textContent = 'Opening the saved version…';
+    preview.textContent = '';
+    preview.hidden = true;
+    if (!dialog.open) dialog.showModal();
+    try {
+      const saved = await LakeSessionStore.readSyncRecoveryTide(baseKey, runId, tide.id);
+      if (request !== previewRequest || !dialog.open || !isCurrent()) return;
+      if (!saved) { status.textContent = 'This recovery point is no longer available.'; return; }
+      const waves = saved.history.slice(-12);
+      const count = saved.history.length;
+      status.textContent = count > waves.length ? `Showing the last ${waves.length} of ${count} Waves. The copy includes all ${count}.` :
+        count ? `${count} ${count === 1 ? 'Wave' : 'Waves'} in this version.` : 'This version has no messages.';
+      preview.textContent = waves.map(wave => {
+        const speaker = wave?.role === 'assistant' ? 'The Lake' : wave?.role === 'user' ? 'You' : '';
+        const content = String(wave?.content || '');
+        const attachments = Array.isArray(wave?.attachments) ? wave.attachments.slice(0, 10).map(file => String(file?.name || 'Attachment').slice(0, 160)).join(', ') : '';
+        return [[speaker, wave?.time].filter(Boolean).join(' · '), content.slice(0, 1200) + (content.length > 1200 ? '…' : ''),
+          attachments ? 'Attachments: ' + attachments : ''].filter(Boolean).join('\n');
+      }).join('\n\n');
+      preview.hidden = !waves.length;
+      selection = {runId, tideId:tide.id, generation:LakeSessionStore.getStorageGeneration()};
+      restore.disabled = false;
+    } catch {
+      if (request === previewRequest && dialog.open && isCurrent()) status.textContent = 'Could not open the saved version. Try again.';
+    }
+  }
+
+  async function refresh() {
+    if (!disclosure.open || !isCurrent()) return;
+    const request = ++listRequest;
+    try {
+      const runs = await LakeSessionStore.listSyncRecovery(baseKey);
+      if (request !== listRequest || !disclosure.open || !isCurrent()) return;
+      if (!runs.length) { list.textContent = 'No earlier Tide versions saved on this device yet.'; return; }
+      list.replaceChildren(...runs.map(run => {
+        const group = document.createElement('div');
+        group.className = 'account-sync-conflict';
+        const date = document.createElement('p');
+        date.textContent = new Date(run.createdAt).toLocaleString([], {dateStyle:'medium', timeStyle:'short'});
+        group.append(date);
+        for (const tide of run.tides) {
+          const row = document.createElement('div');
+          const name = document.createElement('p');
+          name.textContent = tide.name || 'Untitled Tide';
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'depths-option';
+          button.textContent = 'Preview';
+          button.onclick = () => void openPreview(run.id, tide);
+          row.append(name, button);
+          group.append(row);
+        }
+        return group;
+      }));
+    } catch {
+      if (request === listRequest && disclosure.open && isCurrent()) list.textContent = 'Could not open sync recovery. Close and reopen this panel to try again.';
+    }
+  }
+
+  disclosure.ontoggle = () => void refresh();
+  dialog.onclose = () => {
+    previewRequest++;
+    selection = null;
+    preview.textContent = '';
+  };
+  restore.onclick = async () => {
+    if (!selection || !isCurrent()) return;
+    const {runId, tideId, generation} = selection;
+    const request = previewRequest;
+    restore.disabled = true;
+    let copy;
+    try {
+      copy = await LakeSessionStore.restoreSyncRecoveryTide(tideKey, baseKey, runId, tideId, generation);
+      if (!copy) throw new Error('This recovery point is no longer available.');
+    } catch (error) {
+      if (request === previewRequest && dialog.open && isCurrent()) {
+        status.textContent = error.message || 'Could not save a recovered copy.';
+        restore.disabled = false;
+      }
+      return;
+    }
+    if (!isCurrent()) return;
+    if (request === previewRequest && dialog.open) dialog.close();
+    showToast('Recovered Tide added to Past Tides.');
+    try {
+      const saved = await LakeSessionStore.readTide(tideKey, copy.id);
+      if (saved && isCurrent() && !allSessions.some(tide => tide.id === copy.id)) {
+        allSessions.unshift(useCompactLakeHistory ? LakeSessionStore.toTideOverview(saved) : saved);
+        renderTides();
+      }
+    } catch {
+      if (isCurrent()) showToast('The copy was saved. Reopen The Lake to see it.');
+    }
+  };
+  return refresh;
 }
 
 async function doLogout() {
@@ -10280,6 +10418,6 @@ floatingLakeTools = initializeFloatingTools();
 </script>
 <script src="/library-ui.js?sync=compact"></script>
 <script src="/audio-pronunciation.js"></script>
-<script src="/audio-export.js?v=background-reader"></script>
+<script src="/audio-export.js?v=ukrainian-voice"></script>
 </body>
 </html>

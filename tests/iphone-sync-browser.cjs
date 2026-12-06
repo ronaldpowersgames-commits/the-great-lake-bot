@@ -109,12 +109,13 @@ function tideFixture(id, byteLength, { title = `${id} Tide`, message = `Notes fo
       id: tide.id, isOverview: true, names: [tide.name], hasData: false
     })));
 
+    await page.evaluate(() => { toggleDepths(); showDepthsTab('backup'); });
+    await page.getByRole('button', { name: 'Pause on this device' }).click();
     const requestsBeforePause = syncRequests;
-    assert.ok((await page.goto(root + '/?sync=paused')).ok());
+    assert.ok((await page.reload()).ok());
     await page.waitForFunction(() =>
       document.getElementById('accountSyncStatus').textContent === 'Sync paused on this device.');
     assert.equal(syncRequests, requestsBeforePause);
-    assert.equal(new URL(page.url()).searchParams.has('sync'), false);
     assert.equal(await page.evaluate(() => localStorage.getItem(storageKey('syncPaused'))), '1');
 
     await page.evaluate(() => LakeSessionStore.upsert(storageKey('sessions'), {

@@ -27,6 +27,7 @@ for (let index = 0; index < samples.length / 2; index++) {
 
     const requests = [];
     let rejectAudio = true;
+    await context.route('**/account/config', route => route.fulfill({json:{enabled:false}}));
     await context.route('**/audio', route => {
       requests.push(route.request().postDataJSON());
       return rejectAudio ? route.fulfill({status:503,json:{error:'Voice service unavailable for this test.'}}) :
@@ -84,6 +85,42 @@ for (let index = 0; index < samples.length / 2; index++) {
     await dialog.getByRole('button',{name:'Close',exact:true}).click();
     await page.waitForFunction(() => navigator.mediaSession.playbackState === 'none');
     assert.equal(await page.evaluate(() => navigator.audioSession.type),'auto');
-    console.log('Background reading kept a native audio timeline, retried blocked playback, and registered Media Session controls.');
+
+    const exportText = 'Let’s take a breath. Доброго вечора!';
+    await page.evaluate(text => window.LakeAudioExport.open({title:'Export check',text,speed:1}),exportText);
+    const voice = dialog.locator('#lakeAudioVoice');
+    const locale = dialog.locator('#lakeAudioLocale');
+    const character = dialog.locator('#lakeAudioCharacter');
+    await locale.selectOption('fr-FR');
+    await character.selectOption('masculine');
+    await voice.selectOption({label:'Ukrainian woman · AI voice'});
+    assert.equal(await locale.isDisabled(),true);
+    assert.equal(await character.isDisabled(),true);
+    assert.equal(await voice.getAttribute('aria-describedby'),'lakeAudioVoicePresetHint');
+    await voice.selectOption('marin');
+    assert.equal(await locale.isEnabled(),true);
+    assert.equal(await locale.inputValue(),'fr-FR');
+    assert.equal(await character.inputValue(),'masculine');
+    await voice.selectOption('ukrainian-woman');
+    let requestCount = requests.length;
+    await dialog.getByRole('button',{name:'Preview voice'}).click();
+    await page.locator('#lakeVoicePreviewPlayer').waitFor();
+    assert.equal(requests[requestCount].voice,'ukrainian-woman');
+    assert.match(requests[requestCount].text,/Take a breath.+Доброго вечора\./);
+    requestCount = requests.length;
+    await dialog.getByRole('button',{name:'Generate audio'}).click();
+    await start.waitFor();
+    assert.equal(requests[requestCount].voice,'ukrainian-woman');
+    assert.equal(requests[requestCount].text,exportText);
+    await dialog.getByRole('button',{name:'Close',exact:true}).click();
+    await page.reload();
+    await page.waitForFunction(() => document.getElementById('loginScreen').classList.contains('hidden'));
+    await page.evaluate(text => speakText(text),exportText);
+    requestCount = requests.length;
+    await prepare.click();
+    await start.waitFor();
+    assert.equal(await voice.inputValue(),'ukrainian-woman');
+    assert.equal(requests[requestCount].voice,'ukrainian-woman');
+    console.log('Background reading and media controls passed, including the saved Ukrainian voice preset and bilingual preview.');
   } finally { await browser.close(); }
 })().catch(error => {console.error(error);process.exitCode=1;});

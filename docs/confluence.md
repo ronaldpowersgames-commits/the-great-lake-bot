@@ -14,6 +14,8 @@ Sign in with email once and choose **Settings → Passkeys → Add a passkey**. 
 
 In **Depths → Backup & Data**, choose **Turn on account sync** once. Verified sign-ins on other devices automatically load that account’s Tides, saved attachments, folders, Crew, Captain’s Profile and supported preferences. The app checks at launch, while open, when revisiting the tab, and after local saves. The device keeps its copy while offline. Use **Sync now** to check immediately or pause this device without removing its files or stopping other devices. New Tides and edits made in one place sync to the account normally. If a Tide changes in two places, The Lake uses the account version automatically. For other conflicts, choose the version to keep in the sync panel.
 
+Open **Sync recovery** in the same panel to find the five most recent sync runs that replaced or removed a Tide on this device. Each entry keeps the earlier Tide with its saved attachments. Preview the earlier messages, then choose **Restore as new Tide** to keep an independent copy in Past Tides. The new Tide follows your normal account sync settings. Recovery history is specific to the account and browser on this device and starts with incoming changes after you update The Lake.
+
 Saved Lake data passes through the Lake server and is encrypted before storage in the account’s Supabase vault. The server holds the encryption key. Sync covers saved data in the main Lake app. Unsent drafts, device-specific settings, connector credentials, and Meeting Studio recordings stay outside the sync copy. Lake packages remain available as independent backups.
 
 ## Enable a Lake deployment
