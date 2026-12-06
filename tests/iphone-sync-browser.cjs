@@ -149,28 +149,69 @@ function tideFixture(id, byteLength, { title = `${id} Tide`, message = `Notes fo
     assert.equal((await getDataHash('stored', first.id)).hash, first.dataHash);
     assert.equal(await page.evaluate(async id => (await LakeSessionStore.readTide(storageKey('sessions'), id)).history.at(-1).content, first.id), 'Saved after switching Tides');
 
+    function editAccountTide(tide) {
+      for (const [id, data] of tide.payloads) allParts.set(id, data);
+      const entry = { hash: tide.hash, parts: [...tide.payloads.keys()] };
+      manifest.entries[`tide:${tide.id}`] = entry;
+      manifest.version = `fixture-account-${tide.id}`;
+      return entry;
+    }
+
     const accountTide = tideFixture(second.id, 360000, {
       title: 'Account copy of beta', message: 'Updated on another device', revision: 'account-edit'
     });
-    for (const [id, data] of accountTide.payloads) allParts.set(id, data);
-    const accountEntry = { hash: accountTide.hash, parts: [...accountTide.payloads.keys()] };
-    manifest.entries[`tide:${second.id}`] = accountEntry;
-    manifest.version = 'fixture-account-edit';
+    const accountEntry = editAccountTide(accountTide);
     const readsBeforeConflict = reads.length;
     await page.evaluate(() => { toggleDepths(); showDepthsTab('backup'); });
     await page.getByRole('button', { name: 'Resume on this device' }).click();
-    await page.waitForFunction(() => document.getElementById('accountSyncStatus').textContent.startsWith('Last synced'));
-    assert.deepEqual(reads.slice(readsBeforeConflict), [accountEntry.parts]);
-    assert.equal(await page.locator('#accountSyncConflicts button').count(), 0);
-    assert.deepEqual(await getDataHash('stored', second.id), { name: 'Account copy of beta', hash: second.dataHash });
-    assert.equal(await page.evaluate(() => chatHistory[0].content), 'Updated on another device');
+    const conflicts = page.locator('#accountSyncConflicts');
+    const betaChoice = conflicts.locator('.account-sync-conflict').filter({ hasText: 'Renamed while unloaded' });
+    const accountChoice = betaChoice.getByRole('button', { name: 'Use account version' });
+    await accountChoice.waitFor();
+    await page.waitForFunction(() => !document.getElementById('accountSyncRun').disabled);
+    assert.deepEqual(reads.slice(readsBeforeConflict), [], 'A divergent Tide should wait for the user before downloading');
+    assert.deepEqual(await getDataHash('stored', second.id), { name: 'Renamed while unloaded', hash: second.dataHash });
+    assert.equal(await page.evaluate(() => chatHistory[0].content), 'Notes for beta');
     assert.deepEqual(manifest.entries[`tide:${second.id}`], accountEntry);
-    assert.notEqual(manifest.entries[`tide:${first.id}`].hash, first.hash, 'A one-sided Tide edit should still upload');
+    assert.notEqual(manifest.entries[`tide:${first.id}`].hash, first.hash, 'A one-sided Tide edit should upload while the conflict is pending');
     assert.ok(uploadSizes.every(size => size > 0 && size <= 4), 'Every upload request should contain at most four parts');
     assert.ok(uploadSizes.filter(size => size === 4).length >= 2, 'The large Tide should upload in at least two full batches');
-    assert.ok(manifest.entries['tide:other-tab'], 'A new local Tide should still upload');
+    assert.ok(manifest.entries['tide:other-tab'], 'A new local Tide should upload while the conflict is pending');
+
+    await accountChoice.click();
+    const waitForSynced = () => page.waitForFunction(() => document.getElementById('accountSyncStatus').textContent.startsWith('Last synced'));
+    await waitForSynced();
+    assert.deepEqual(reads.slice(readsBeforeConflict), [accountEntry.parts]);
+    assert.equal(await conflicts.locator('button').count(), 0);
+    assert.deepEqual(await getDataHash('stored', second.id), { name: 'Account copy of beta', hash: second.dataHash });
+    assert.equal(await page.evaluate(() => chatHistory[0].content), 'Updated on another device');
+
+    await page.getByRole('button', { name: 'Pause on this device' }).click();
+    await page.evaluate(async id => {
+      const key = storageKey('sessions');
+      const tide = await LakeSessionStore.readTide(key, id);
+      tide.history.push({ role: 'assistant', content: 'Keep this offline reply' });
+      await LakeSessionStore.upsert(key, tide);
+    }, first.id);
+    const alphaEntry = editAccountTide(tideFixture(first.id, 1400000, {
+      title: 'Account copy of alpha', message: 'Different account reply', revision: 'account-edit'
+    }));
+    const readsBeforeKeep = reads.length;
+    await page.getByRole('button', { name: 'Resume on this device' }).click();
+    const deviceChoice = conflicts.locator('.account-sync-conflict').filter({ hasText: 'alpha Tide' })
+      .getByRole('button', { name: 'Keep this device' });
+    await deviceChoice.waitFor();
+    assert.deepEqual(manifest.entries[`tide:${first.id}`], alphaEntry);
+    await deviceChoice.click();
+    await waitForSynced();
+    assert.equal(await conflicts.locator('button').count(), 0);
+    assert.equal(reads.length, readsBeforeKeep);
+    const kept = manifest.entries[`tide:${first.id}`];
+    assert.notEqual(kept.hash, alphaEntry.hash);
+    const published = JSON.parse(Buffer.concat(kept.parts.map(id => Buffer.from(allParts.get(id), 'base64'))));
+    assert.equal(published.history.at(-1).content, 'Keep this offline reply');
     assert.deepEqual(errors, []);
-    console.log('iPhone-sized Chrome verified startup retry, interrupted sync resume, attachment hydration, safe rename, pause, account Tide conflicts, and bounded uploads.');
+    console.log('iPhone-sized Chrome verified startup retry, interrupted sync resume, attachment hydration, safe rename, pause, both manual Tide conflict choices, and bounded uploads.');
   } finally {
     await browser.close();
   }

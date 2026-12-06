@@ -52,8 +52,6 @@
         if (here === null) { decisions.push([id, 'remote']); continue; }
         if (!Object.hasOwn(remote, id)) { decisions.push([id, 'local']); continue; }
       }
-      // Tides share an account copy. Only a conflict needs to favor it over a device edit.
-      if (id.startsWith('tide:')) { decisions.push([id, 'remote']); continue; }
       const chosen = choices.get(id);
       if (chosen?.here === here && chosen.there === there) decisions.push([id, chosen.side]);
       else conflicts.push({ id, here, there });

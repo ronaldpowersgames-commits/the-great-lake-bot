@@ -682,13 +682,13 @@ test('sync plans first-time merges, edits, deletions and simultaneous changes wi
   assert.equal(plan(local, remote, base, choices).conflicts[0].id, 'collision');
 });
 
-test('conflicting Tides follow the account while new Tides and one-sided changes still sync', () => {
+test('conflicting Tides wait for the selected copy while new Tides and one-sided changes still sync', () => {
   const cases = [
-    ['both edited', 'device edit', 'account edit', 'original', 'remote'],
-    ['device removed a Tide the account edited', undefined, 'account edit', 'original', 'remote'],
-    ['account removed a Tide the device edited', 'device edit', null, 'original', 'remote'],
-    ['first sync with a different account copy', 'device copy', 'account copy', undefined, 'remote'],
-    ['first sync with an account deletion', 'device copy', null, undefined, 'remote'],
+    ['both edited', 'device edit', 'account edit', 'original'],
+    ['device removed a Tide the account edited', undefined, 'account edit', 'original'],
+    ['account removed a Tide the device edited', 'device edit', null, 'original'],
+    ['first sync with a different account copy', 'device copy', 'account copy'],
+    ['first sync with an account deletion', 'device copy', null],
     ['new Tide from this device', 'new', undefined, undefined, 'local'],
     ['device edit only', 'device edit', 'original', 'original', 'local'],
     ['account edit only', 'original', 'account edit', 'original', 'remote'],
@@ -699,7 +699,16 @@ test('conflicting Tides follow the account while new Tides and one-sided changes
     const local = new Map(here === undefined ? [] : [[tide, { hash: here }]]);
     const remote = there === undefined ? {} : { [tide]: there === null ? null : { hash: there } };
     const base = before === undefined ? {} : { [tide]: before };
-    assert.deepEqual(plan(local, remote, base), { decisions: [[tide, side]], conflicts: [] }, description);
+    if (side) {
+      assert.deepEqual(plan(local, remote, base), { decisions: [[tide, side]], conflicts: [] }, description);
+      continue;
+    }
+    const conflict = { id: tide, here: here ?? null, there: there ?? null };
+    assert.deepEqual(plan(local, remote, base), { decisions: [], conflicts: [conflict] }, description);
+    for (const choice of ['local', 'remote']) {
+      const selected = new Map([[tide, { ...conflict, side: choice }]]);
+      assert.deepEqual(plan(local, remote, base, selected), { decisions: [[tide, choice]], conflicts: [] }, description);
+    }
   }
 });
 
