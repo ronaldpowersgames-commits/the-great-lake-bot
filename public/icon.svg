@@ -1,59 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <!-- Dark lake background -->
-  <rect width="512" height="512" rx="100" fill="#0a1628"/>
-  
-  <!-- Glow effect -->
-  <radialGradient id="glow" cx="50%" cy="60%" r="50%">
-    <stop offset="0%" stop-color="#2d8cf0" stop-opacity="0.3"/>
-    <stop offset="100%" stop-color="#0a1628" stop-opacity="0"/>
-  </radialGradient>
-  <rect width="512" height="512" rx="100" fill="url(#glow)"/>
-  
-  <!-- Wave 1 — back, darkest -->
-  <path d="M0 290 
-    C60 260, 120 320, 180 290 
-    C240 260, 300 320, 360 290 
-    C420 260, 480 320, 512 290 
-    L512 512 L0 512 Z" 
-    fill="#0d1f3c" opacity="0.8"/>
-
-  <!-- Wave 2 — middle -->
-  <path d="M0 320 
-    C50 290, 110 350, 170 315 
-    C230 280, 290 345, 355 315 
-    C410 290, 465 345, 512 320 
-    L512 512 L0 512 Z" 
-    fill="#132844" opacity="0.9"/>
-
-  <!-- Wave 3 — main blue wave -->
-  <path d="M0 355
-    C40 325, 90 375, 145 348
-    C200 320, 255 370, 310 348
-    C365 325, 420 372, 470 350
-    C490 341, 502 346, 512 343
-    L512 512 L0 512 Z"
-    fill="url(#waveGrad)"/>
-
-  <!-- Wave 4 — front highlight -->
-  <path d="M0 390
-    C35 368, 75 400, 120 382
-    C165 364, 210 398, 260 380
-    C310 362, 355 395, 400 378
-    C440 363, 478 388, 512 375
-    L512 512 L0 512 Z"
-    fill="#2d8cf0" opacity="0.5"/>
-
-  <!-- Sparkle highlights on wave -->
-  <ellipse cx="145" cy="348" rx="8" ry="3" fill="#64b5f6" opacity="0.8"/>
-  <ellipse cx="310" cy="348" rx="6" ry="2" fill="#64b5f6" opacity="0.6"/>
-  <ellipse cx="470" cy="350" rx="7" ry="2.5" fill="#64b5f6" opacity="0.7"/>
-
-  <!-- Gradient definitions -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <defs>
-    <linearGradient id="waveGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#1a6fc4"/>
-      <stop offset="50%" stop-color="#2d8cf0"/>
-      <stop offset="100%" stop-color="#64b5f6"/>
+    <linearGradient id="wave" x2=".28" y2="1">
+      <stop stop-color="#76d9ff"/>
+      <stop offset=".48" stop-color="#368fdf"/>
+      <stop offset="1" stop-color="#305ec9"/>
+    </linearGradient>
+    <linearGradient id="curl" x2=".75" y2="1">
+      <stop stop-color="#2988d2"/>
+      <stop offset="1" stop-color="#5dd8f4"/>
+    </linearGradient>
+    <linearGradient id="foam" x2=".25" y2="1">
+      <stop stop-color="#f1fbff"/>
+      <stop offset="1" stop-color="#8bd7f6"/>
     </linearGradient>
   </defs>
+  <path fill="url(#wave)" d="M6 58V36C6 19 18 6 35 6c9 0 16 4 21 11-6-4-13-4-19 0-7 5-9 13-5 20 5 8 16 9 26 0v21Z"/>
+  <path fill="url(#curl)" d="M56 17c-7-6-16-6-23-1-10 7-12 20-4 28 7 8 20 7 29-2v-5c-10 9-21 8-26 0-4-7-2-15 5-20 6-4 13-4 19 0Z"/>
+  <g fill="url(#foam)">
+    <circle cx="33" cy="13" r="4.9"/>
+    <circle cx="41" cy="12" r="4.5"/>
+    <circle cx="48" cy="15" r="3.9"/>
+    <circle cx="54" cy="18" r="3.2"/>
+    <circle cx="60" cy="13" r="2.4"/>
+    <circle cx="51" cy="24" r="2.2"/>
+    <circle cx="60" cy="25" r="2.7"/>
+  </g>
 </svg>

@@ -114,9 +114,6 @@ app.get('/*.js', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', req.path));
 });
 
-// Prevent favicon 401
-app.get('/favicon.ico', (req, res) => res.status(204).end());
-
 // Public chat endpoint
 app.use('/chat', chatRoutes);
 

@@ -41,7 +41,7 @@
   }
 
   function faviconData() {
-    favicon ||= fetch('/icon.svg').then(async response => {
+    favicon ||= fetch('/icon.svg?v=wave').then(async response => {
       if (!response.ok) throw new Error('The Lake icon could not load.');
       return 'data:image/svg+xml,' + encodeURIComponent(await response.text());
     }).catch(() => {
