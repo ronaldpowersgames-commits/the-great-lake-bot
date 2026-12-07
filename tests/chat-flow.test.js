@@ -455,23 +455,45 @@ test('long ordinary replies request an answer-first nutshell and preserve the fu
   }
 });
 
-test('a leading nutshell stays visible while source coverage remains a disclosure', () => {
+test('only the first reply section opens by default', () => {
   const formatter = script.slice(script.indexOf('function formatReflection('),script.indexOf('// RIPPLE'));
   const formatReflection = vm.runInNewContext(formatter+'\nformatReflection', {
     escapeHTML: value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
   });
-  const leading = '## In a nutshell\n**Ownership is unclear.**\n\nThe team made two commitments without assigning them.\n\n## Source coverage\nOnly parts 1 and 2 were present.';
-  const rendered = formatReflection(leading+'\n\n## Findings\nThe work was accepted without an owner.');
-  assert.match(rendered,/^<div class="reflection-nutshell"><strong>Ownership is unclear\.<\/strong><div class="reflection-gap"><\/div>The team made two commitments without assigning them\.<\/div>/);
-  assert.doesNotMatch(rendered,/In a nutshell/);
-  assert.match(rendered,/<details class="reflection-section"\s*><summary>Source coverage<\/summary><div[^>]*>Only parts 1 and 2 were present\.<\/div>/);
-  assert.match(rendered,/<details class="reflection-section" open><summary>Findings<\/summary>/);
-  assert.match(formatReflection(leading),/<details class="reflection-section"\s*><summary>Source coverage<\/summary>/);
-  assert.match(formatReflection(leading,true),/<details class="reflection-section" open><summary>Source coverage<\/summary>/);
-  const old = formatReflection('## Quick read\nKeep the two estimates separate.\n\n## Details\nThey cover different months.');
-  assert.doesNotMatch(old,/reflection-nutshell/);
-  assert.match(old,/<details class="reflection-section" open><summary>Details<\/summary>/);
-  assert.doesNotMatch(formatReflection('````md\n## In a nutshell\nA literal heading.\n````'),/reflection-nutshell/);
+  const details = html => [...html.matchAll(/<details\b([^>]*)>\s*<summary>([^<]+)<\/summary>/g)]
+    .map(([, attributes, heading]) => [heading, /(?:^|\s)open(?=\s|=|$)/.test(attributes)]);
+  const nutshell = '## In a nutshell\n**Ownership is unclear.**\n\nThe team made two commitments without assigning them.';
+  const coverage = '## Source coverage\nOnly parts 1 and 2 were present.';
+  const findings = '## Findings\nThe work was accepted without an owner.';
+  const reply = [nutshell, coverage, findings].join('\n\n');
+  const rendered = formatReflection(reply);
+  const defaultDetails = [['In a nutshell', true], ['Source coverage', false], ['Findings', false]];
+  assert.deepEqual(details(rendered), defaultDetails);
+  assert.match(rendered,/<summary>In a nutshell<\/summary><div[^>]*><strong>Ownership is unclear\.<\/strong><div class="reflection-gap"><\/div>The team made two commitments without assigning them\.<\/div>/);
+  assert.match(rendered,/<summary>Source coverage<\/summary><div[^>]*>Only parts 1 and 2 were present\.<\/div>/);
+  assert.match(rendered,/<summary>Findings<\/summary><div[^>]*>The work was accepted without an owner\.<\/div>/);
+  assert.deepEqual(details(formatReflection(reply, true)), defaultDetails.map(([heading]) => [heading, true]));
+
+  const legacyOpening = formatReflection('Here’s the short version.\n\n'+reply);
+  assert.match(legacyOpening,/^Here’s the short version\./);
+  assert.deepEqual(details(legacyOpening),defaultDetails);
+  assert.deepEqual(details(formatReflection(nutshell)),[['In a nutshell',true]]);
+  assert.deepEqual(details(formatReflection(nutshell+'\n\n'+coverage)),defaultDetails.slice(0,2));
+  assert.deepEqual(details(formatReflection('## Quick read\nKeep the two estimates separate.\n\n## Details\nThey cover different months.')),
+    [['Quick read', true], ['Details', false]]);
+
+  const singleHeading = formatReflection('## Quick read\nKeep the two estimates separate.');
+  assert.deepEqual(details(singleHeading),[]);
+  assert.match(singleHeading,/<h3[^>]*>Quick read<\/h3>[\s\S]*Keep the two estimates separate\./);
+  const fenced = '````md\n## In a nutshell\nA literal heading.\n## Example details\nKeep both headings in the code sample.\n````';
+  assert.deepEqual(details(formatReflection(fenced)),[]);
+  const withFencedExample = formatReflection(nutshell+'\n\n'+coverage+'\n\n'+fenced+'\n\n'+findings);
+  assert.deepEqual(details(withFencedExample),defaultDetails);
+  assert.match(withFencedExample,/Example details[\s\S]*Keep both headings in the code sample\./);
+
+  const withEmptyWaves = formatReflection(reply+'\n\n## 🌊 Next Waves\n---');
+  assert.deepEqual(details(withEmptyWaves),defaultDetails);
+  assert.doesNotMatch(withEmptyWaves,/Next Waves/);
 });
 
 test('long chat replies continue after the last complete line without duplicating the document', async () => {
